@@ -3,17 +3,19 @@
  *   鼓掌 applaud · 比赞 thumbsUp · 挠头 scratchHead · 擦汗 wipeSweat · 伸懒腰 stretch · 数数 countOff · 往回拽 tug · 摇把手 crank
  *   抡锤子 hammer · 翻找 rummage · 递过去 handOver · 抱住 hug · 抛接 juggle · 敬礼 salute · 拍灰 dustOff
  *   handAt = 手现在在他身上哪一点(配 more.tsx 的 onKe 换成画面坐标,绳子、把手这类跟手的东西从这里取)
- * 这个角色的手是身子两侧的两小块,只会从「平伸」转到「竖在头顶两角」,伸不到身前。所以每个动作靠:
- *   手的角度 + 身子的压扁 / 歪 + 脸 + 手里的东西(holdL / holdR)+ 头顶那层(above,这里也拿来画飞出去的东西)一起读出来。
+ * 手有两种用法:身侧的两小块(aL / aR,从「平伸」转到「竖在头顶两角」)和 12-25 本体新加的「伸到身前的手」(frontL / frontR)。
+ *   要够到身前、额头、另一只手的动作(鼓掌、比赞、挠头、擦汗、摇把手、递过去、敬礼、拍灰)用前手,跟着手的小东西放在前手的 hold 里;
+ *   其余的还是 手的角度 + 身子的压扁 / 歪 + 脸 + 手里的东西(holdL / holdR)+ 头顶那层(above,也拿来画飞出去的东西)。
+ *   还占着 above 的:擦汗(汗珠)、数数、往回拽(汗)、翻找、抱住(爱心)、抛接、拍灰(灰比手留得久);和别的占 above 的动作叠用会互相盖。
  * 方向约定:side = 他自己的哪只手(R 在画面右边);dir = +1 往画面右。都按没翻转(flip)写,翻转的小克由调用处换边。
  * 歪身子一律以脚底为轴(plant):脚钉在地上,不打滑。每个动作都是 预备 → 发力 → 跟随(disney-animation-rule-skill)。
- * 特效色(火花、灰、汗、小球、锤子)是这个文件里自己定的;身子色用 KE_BODY,别的从 tokens 取。
+ * 特效色(火花、灰、汗、小球、锤子)是这个文件里自己定的,别的从 tokens 取。
  */
 import React from 'react';
 import { poses } from '../poses';
 import { colors } from '../tokens';
 import { type Act, arcPoint, clamp01, lerp, overshoot, quadIn, sineIO } from './act';
-import { Bits, KE_BODY, KeMark } from './PixelKe';
+import { Bits, KeMark, type FrontHand } from './PixelKe';
 
 type Vec = [number, number];
 type Side = 'L' | 'R';
@@ -22,6 +24,8 @@ const u = (f: number, a: number, d: number) => clamp01((f - a) / Math.max(1e-6, 
 const sgn = (s: Side) => (s === 'R' ? 1 : -1);
 const armOf = (s: Side, v: number): Act => (s === 'R' ? { aR: v } : { aL: v });
 const holdOf = (s: Side, n: React.ReactNode): Act => (s === 'R' ? { holdR: n } : { holdL: n });
+/** 伸到身前的那只手(PixelKe 的 FrontHand):to = 身子坐标(原点脚底中心、向上为负),k = 从身侧伸过去几成 */
+const frontOf = (s: Side, h: FrontHand): Act => (s === 'R' ? { frontR: h } : { frontL: h });
 /** 歪 deg 度,歪向那一侧的脚钉在地上、另一侧的脚离地(PixelKe 的 lean 绕身子中点转,这里把那只脚挪回原地,不打滑也不踩进地里) */
 const plant = (deg: number) => {
   const a = deg * RAD, px = Math.sign(deg) * 32;
@@ -44,8 +48,6 @@ export const handAt = (ang: number, side: Side = 'R'): Vec => {
   return [sgn(side) * (43 - 7 * r + len * Math.cos(up)), -40 - 24 * r - len * Math.sin(up)];
 };
 
-/** 手掌搭在头顶上的那一小块(手举到头顶角时用):ext = 往头中间伸出多长 */
-const Palm: React.FC<{ d: number; ext: number; h?: number; y?: number }> = ({ d, ext, h = 14, y = 0 }) => <rect x={d > 0 ? -8 - ext : 0} y={y} width={8 + ext} height={h} fill={KE_BODY} />;
 /** 三道小火花,从 (x, y) 往 d 那边炸开;w = 过了几帧 */
 const Ticks: React.FC<{ x: number; y: number; d: number; w: number; c?: number; fill?: string }> = ({ x, y, d, w, c = 5, fill = SPARK }) => (
   <g opacity={1 - w / 4}>
@@ -63,7 +65,7 @@ export const applaudHits = ({ at, until, beat = 9, rush = 0.5 }: ApplaudOpt) => 
   for (let t = at; t <= until; t += Math.max(4, beat * (1 - rush * u(t, at, until - at)))) hits.push(Math.round(t));
   return hits;
 };
-/** 鼓掌:at 到 until 一下一下拍,越拍越快、手越举越高、身子跟着颠,后半段笑起来。beat = 开头几帧一下 */
+/** 鼓掌:at 到 until 两只手在身前一合一分,真的拍到一起(拍到那帧手掌挤扁、缝里出火花),越拍越快、张得越开、身子跟着颠,后半段笑起来。beat = 开头几帧一下 */
 export function applaud(f: number, o: ApplaudOpt): Act | null {
   const { at, until } = o;
   if (f < at - 4 || f > until + 12) return null;
@@ -76,29 +78,37 @@ export function applaud(f: number, o: ApplaudOpt): Act | null {
   const dp = f - prev, dn = next - f;
   // 合拢:拍之前 2 帧猛收,拍到停 1 帧,再慢慢张开(张慢合快)
   const close = Math.max(dn <= 2 ? 1 - dn / 2 : 0, dp <= 1 ? 1 : 1 - sineIO((dp - 1) / Math.max(2, gap - 4)));
-  const top = 92 + 40 * zeal;
-  const arm = lerp(lerp(18, 12, u(f, until + 2, 8)), top, close);
+  // 两只手从身侧提到身前(张着),最后一下拍完再放回去
+  const k = Math.min(sineIO(u(f, at - 9, 6)), 1 - sineIO(u(f, until + 4, 9)));
+  // 拍到的那两帧手掌互相挤扁(变窄变高)
+  const flat = dp >= 0 && dp <= 1 ? 1 : 0;
+  const hand: Vec = [16 - 5 * flat, 16 + 5 * flat];
+  const half = lerp(27 + 10 * zeal, hand[0] / 2 - 0.5, close);
+  const hy = -27 - 2 * zeal;
   const swing = dp < gap ? Math.sin(Math.PI * clamp01(dp / gap)) : 0;
   const hop = 7 * Math.max(0, zeal - 0.3) * swing;
   const tilt = plant((n % 2 ? 1 : -1) * 3.5 * zeal * swing);
-  const [hx, hy] = handAt(top, 'R');
   return {
-    aL: arm,
-    aR: arm,
+    frontL: { to: [-half, hy], k, hand },
+    frontR: {
+      to: [half, hy],
+      k,
+      hand,
+      // 火花从两掌合上的那条缝往两边上方炸(原点 = 右手手心,缝在它左边 half)
+      hold: dp >= 0 && dp <= 3 ? <g><Ticks x={-half} y={-9} d={1} w={dp} c={4 + 2 * zeal} /><Ticks x={-half} y={-9} d={-1} w={dp} c={4 + 2 * zeal} /></g> : undefined,
+    },
     // 合拢时身子收窄拔高(两只手往中间凑),张开时放宽
-    squash: 1 + (0.04 + 0.05 * zeal) * close,
+    squash: 1 + (0.03 + 0.04 * zeal) * close,
     lean: tilt.lean,
     dx: tilt.dx,
     dy: tilt.dy - hop,
     lift: tilt.lift + hop,
     face: zeal > 0.35 ? { eyes: 'happy', blush: zeal } : undefined,
-    above: dp >= 0 && dp <= 2 ? <Loc><Ticks x={hx} y={hy} d={1} w={dp} c={4 + 2 * zeal} /><Ticks x={-hx} y={hy} d={-1} w={dp} c={4 + 2 * zeal} /></Loc> : undefined,
   };
 }
 
 // ───────── 比赞 ─────────
-const THUMB = ['.XX.', '.XX.', '.XX.', 'XXXX', 'XXXX', 'XXXX'];
-/** 比赞:at 帧手一甩举起来(先往下一沉,冲过头再回落)定住,拳头上竖一根大拇指、闪一下;out 帧放下 */
+/** 比赞:at 帧身子先往后一让,拳头从身侧甩到身前(冲过头那几帧大一圈)定住,拳头上竖一根大拇指、额前闪一下;out 帧放下 */
 export function thumbsUp(f: number, o: { at: number; out?: number; side?: Side }): Act | null {
   const { at, out = Infinity, side = 'R' } = o;
   if (f < at - 6 || f > out + 10) return null;
@@ -107,18 +117,18 @@ export function thumbsUp(f: number, o: { at: number; out?: number; side?: Side }
   const k = f < at ? 0 : f < out ? overshoot(f, at, 9, 0.2) : 1 - sineIO(u(f, out, 9));
   const kc = clamp01(k);
   const ding = Math.min(clamp01((f - at - 3) / 5), clamp01((at + 22 - f) / 6));
-  const tilt = plant(d * (5 * kc - 5 * pre));
+  const tilt = plant(d * (4 * kc - 5 * pre));
+  // 冲过头的那几帧拳头大一圈(往镜头这边怼了一下),再缩回正常大小
+  const big = clamp01((k - 1) * 5);
   return {
-    ...armOf(side, 12 + 68 * k),
-    ...holdOf(
-      side,
-      kc > 0.08 ? (
-        <g>
-          <g transform={`scale(${Math.min(1, kc * 1.4)})`}><Bits rows={THUMB} c={5.5} fills={{ X: KE_BODY }} cx={d * 2} cy={10} /></g>
-          <g transform={`translate(${d * 22} -26)`}><KeMark kind="sparkle" k={ding} c={4} /></g>
-        </g>
-      ) : null,
-    ),
+    // 拳头伸到身前(两眼之间靠下),上面竖一根大拇指;亮的那一下跟在手边
+    ...frontOf(side, {
+      to: [d * 10, -27],
+      k,
+      hand: [15 + 4 * big, 14 + 3 * big],
+      finger: [7, 13 + 3 * big],
+      hold: <g transform="translate(0 -30)"><KeMark kind="sparkle" k={ding} c={4} /></g>,
+    }),
     ...tilt,
     squash: (1 - 0.09 * pre) * (1 + 0.05 * Math.max(0, k - 1) * 5),
     look: [d * 3 * kc, 0],
@@ -127,51 +137,59 @@ export function thumbsUp(f: number, o: { at: number; out?: number; side?: Side }
 }
 
 // ───────── 挠头 ─────────
-/** 挠头:at 到 until 一只手搭在头顶来回挠(手一晃一晃、手掌一伸一缩),头往另一边歪、眼睛往上瞟、皱眉,另一边头顶冒个问号(mark = false 不要问号) */
+/** 挠头:at 到 until 一只手伸到头顶那一侧,贴着头小幅快速来回挠,头往另一边歪、眼睛往上瞟、皱眉,另一边头顶冒个问号(mark = false 不要问号) */
 export function scratchHead(f: number, o: { at: number; until: number; side?: Side; mark?: boolean }): Act | null {
   const { at, until, side = 'R', mark = true } = o;
-  if (f < at - 7 || f > until + 10) return null;
+  if (f < at - 10 || f > until + 10) return null;
   const d = sgn(side);
-  const k = f < until ? Math.min(1.08, overshoot(f, at - 7, 8, 0.1)) : 1 - sineIO(u(f, until, 9));
+  // 预备:身子先往手那边一沉(at 前 10 → 6 帧),手再甩上头顶,冲过头一点落回
+  const pre = Math.sin(Math.PI * u(f, at - 10, 6));
+  const k = f < until ? overshoot(f, at - 7, 7, 0.1) : 1 - sineIO(u(f, until, 8));
   const kc = clamp01(k);
   const on = f >= at && f < until;
-  const rub = on ? Math.sin((f - at) * 1.45) : 0;
-  const tilt = plant(-d * 6 * kc + 1.5 * rub);
+  // 挠:四帧多一个来回,一阵紧一阵松
+  const env = on ? Math.min(1, (f - at) / 3) * (0.72 + 0.28 * Math.sin((f - at) * 0.2)) : 0;
+  const rub = on ? Math.sin((f - at) * 1.5) * env : 0;
+  const tilt = plant(-d * 6 * kc + d * 3 * pre + 1.2 * rub);
+  const to: Vec = [d * (30 + 7 * rub), -71 - 2 * Math.abs(rub)];
   return {
-    ...armOf(side, 12 + 142 * k + 10 * rub),
-    ...holdOf(side, kc > 0.85 ? <Palm d={d} ext={14 + 9 * rub} /> : null),
+    ...frontOf(side, {
+      to,
+      k,
+      hand: [14, 10],
+      // 手里带着的两样(原点 = 手心):挠出来的小痕跟着手一下一下闪;问号立在另一边头顶(把手的来回减掉,它不跟着晃)
+      hold: (
+        <g>
+          {on ? <rect x={-d * 12 - 3} y={-13} width={6} height={4} fill={SPARK} opacity={rub > 0.3 ? 0.95 : 0} /> : null}
+          {on ? <rect x={d * 9 - 3} y={-16} width={6} height={4} fill={SPARK} opacity={rub < -0.3 ? 0.95 : 0} /> : null}
+          {mark ? <g transform={`translate(${-d * 22 - to[0]} ${-80 - to[1]})`}><KeMark kind="question" k={Math.min(clamp01((f - at) / 8), clamp01((until - f) / 5))} c={4.5} /></g> : null}
+        </g>
+      ),
+    }),
     ...tilt,
-    squash: 1 - 0.03 * kc,
+    squash: 1 - 0.03 * kc - 0.04 * pre,
     look: [-d * 3 * kc, -3 * kc],
     face: { brows: 'worry' },
-    // 挠出来的两道小痕,跟着手一下一下闪
-    above: (
-      <Loc>
-        {on ? <rect x={d * 2 - 3 - 5 * d * rub} y={-90} width={6} height={5} fill={SPARK} opacity={rub > 0 ? 0.95 : 0} /> : null}
-        {on ? <rect x={d * 12 - 3 - 5 * d * rub} y={-98} width={6} height={5} fill={SPARK} opacity={rub < 0 ? 0.95 : 0} /> : null}
-        {mark ? <g transform={`translate(${-d * 22} -84)`}><KeMark kind="question" k={Math.min(clamp01((f - at) / 8), clamp01((until - f) / 5))} c={4.5} /></g> : null}
-      </Loc>
-    ),
   };
 }
 
 // ───────── 擦汗 ─────────
 /** 擦汗甩手的那一帧(汗珠从这里飞出去) */
 export const wipeSweatFlick = (at: number) => at + 13;
-/** 擦汗:at 帧手背搭上额头,10 帧从里往外抹过去(闭眼、头往后一仰),再往外一甩(汗珠飞出去),松口气。side = 用哪只手 */
+/** 擦汗:at 帧手伸到另一边额角,10 帧贴着额头抹回来(闭眼、头往后一仰,前臂横在脸前),再往外一甩(汗珠飞出去),松口气。side = 用哪只手 */
 export function wipeSweat(f: number, o: { at: number; side?: Side }): Act | null {
   const { at, side = 'R' } = o;
   const T = f - at;
   if (T < -12 || T > 32) return null;
   const d = sgn(side);
-  const arm = poses(T, [[-9, 12], [-1, 165], [11, 165], [13, 22], [16, 38], [24, 12]]);
-  const wipe = u(T, 0, 10);
   const tilt = plant(d * poses(T, [[-9, 0], [0, -4], [11, -7], [14, 6], [23, 0]]));
-  const [hx, hy] = handAt(22, side);
+  // 手:−9 → −1 帧从身侧提到另一边的额角;0 → 10 帧贴着额头抹回这一边;11 → 13 帧往外下方一甩(甩过头再回一点);之后收回身侧
+  const wx = poses(T, [[-1, -10], [10, 34], [13, 76], [16, 70]]);
+  const wy = poses(T, [[-1, -63], [10, -63], [13, -42], [16, -45]]);
+  const [hx, hy]: Vec = [d * 76, -42];
   const fl = T - 13;
   return {
-    ...armOf(side, arm),
-    ...holdOf(side, T >= -2 && T <= 11 ? <Palm d={d} ext={34 - 26 * sineIO(wipe)} /> : null),
+    ...frontOf(side, { to: [d * wx, wy], k: T < 0 ? sineIO(u(T, -9, 8)) : 1 - sineIO(u(T, 16, 8)), hand: [10, 15] }),
     ...tilt,
     squash: poses(T, [[-9, 1], [-3, 0.95], [3, 1], [11, 1.03], [14, 0.93], [19, 1.02], [25, 1]]),
     face: T < 12 ? { eyes: 'closed', brows: 'worry' } : T < 26 ? { eyes: 'happy' } : undefined,
@@ -288,55 +306,63 @@ export const TugRope: React.FC<{ a: Vec; b: Vec; slack?: number; s?: number; col
 // ───────── 摇把手 ─────────
 export type CrankOpt = { at: number; until: number; period?: number; side?: Side; r?: number };
 /** 把手的轴心在他身上哪(本地坐标,不随他动):画面坐标 = [x + s·轴[0], y + s·轴[1]] */
-export const crankAxis = (side: Side = 'R'): Vec => handAt(50, side);
-/** 握把现在转到前面还是背面:+1 最靠镜头,−1 转到最里面(给 Crank 的 depth) */
-export const crankDepth = (f: number, { at, period = 18 }: CrankOpt) => Math.cos(((f - at) / period) * Math.PI * 2);
+export const crankAxis = (side: Side = 'R'): Vec => [sgn(side) * 86, -46];
+/** 握把转到哪个角度(弧度,0 = 朝外平伸,−90° = 正上方):从正上方起转,往下压那半圈快、往上提那半圈慢;at 之前、until 之后停着不动 */
+const crankAngle = (f: number, { at, until, period = 18, side = 'R' }: CrankOpt) => {
+  const t = Math.max(0, Math.min(f, until) - at) / period;
+  return -Math.PI / 2 + sgn(side) * 2 * Math.PI * (t + 0.06 * (1 - Math.cos(2 * Math.PI * t)));
+};
+/** 握把现在在他身上哪(本地坐标,和 crankAxis 同一套,不随他的身子动):把手的摇臂从轴心画到这里 */
+export const crankGrip = (f: number, o: CrankOpt): Vec => {
+  const [ax, ay] = crankAxis(o.side ?? 'R');
+  const a = crankAngle(f, o), r = Math.min(16, o.r ?? 13);
+  return [ax + r * Math.cos(a), ay + r * Math.sin(a)];
+};
+/** 旧接口留着:握把现在是朝着镜头转圈的,一直在前面 */
+export const crankDepth = (_f: number, _o: CrankOpt) => 1;
 /**
- * 摇把手(辘轳那种,轴横在他身侧,握把朝镜头转圈:画面上手一上一下,握把一会儿在前一会儿转到背面):
- * at 到 until 一直摇,period 帧一圈、圈半径 r(最大 12);手往下压时身子跟着一沉,往上提时拔起来,还带一点前后晃
+ * 摇把手(轮盘朝着镜头,在他身侧):at 前手从身侧伸过去抓住握把(握把停在正上方),at 到 until 手抓着握把画真正的圆,
+ * period 帧一圈、圈半径 r(最大 16);往下压时腿一弯身子跟着沉(比手晚 2 帧),往上提时拔起来,另一只手反着摆找平衡;until 松手。
+ * 身子怎么沉、怎么压,手都钉在握把上(crankGrip)。
  */
 export function crank(f: number, o: CrankOpt): Act | null {
-  const { at, until, period = 18, side = 'R', r = 12 } = o;
-  if (f < at - 6 || f > until + 8) return null;
+  const { at, until, side = 'R' } = o;
+  if (f < at - 8 || f > until + 10) return null;
   const d = sgn(side);
-  const k = Math.min(sineIO(u(f, at - 6, 6)), 1 - sineIO(u(f, until, 8)));
-  const phi = ((f - at) / period) * Math.PI * 2;
-  const down = Math.sin(phi);
+  const other: Side = side === 'R' ? 'L' : 'R';
+  const on = clamp01(Math.min((f - at + 2) / 4, (until + 6 - f) / 6));
+  const k = f < until ? overshoot(f, at - 8, 6, 0.08) : 1 - sineIO(u(f, until + 2, 8));
+  const [gx, gy] = crankGrip(f, o);
+  // 身子比手晚 2 帧:手压到底了身子才沉到底
+  const lag = Math.sin(crankAngle(f - 2, o));
+  const q = 1 - 0.045 * on * lag;
   return {
-    ...armOf(side, Math.max(12, Math.min(110, 50 - ((Math.min(12, r) * down) / 0.32) * k - 38 * (1 - k)))),
-    ...plant(d * 3.5 * k * Math.cos(phi - 0.6)),
-    squash: 1 - 0.07 * k * down,
-    look: [d * 3 * k, 2 * k * (1 + down)],
-    face: k > 0.5 ? { brows: 'firm' } : undefined,
+    // 身子自己压扁了多少就反着除回去,手才不会跟着身子离开握把
+    ...frontOf(side, { to: [gx * Math.sqrt(q), gy / q], k, hand: [16, 16] }),
+    ...armOf(other, 12 + 26 * on * Math.max(0, -Math.sin(crankAngle(f - 4, o)))),
+    squash: q,
+    legLen: 1 - 0.4 * on * lag,
+    turn: d * 0.4 * on,
+    look: [d * 2 * on, 2 * on * lag],
+    face: on > 0.5 ? { brows: 'firm' } : undefined,
   };
 }
 /**
- * 把手(画面坐标):轴心 (x, y),握把 (hx, hy) = 他手现在的位置,depth = crankDepth,机身的腿一直插到 ground。
- * layer:back = 垫在小克后面的那部分(机身 + 转到背面的握把),front = 盖在手上的那部分(转到前面的握把);各画一次
+ * 把手(画面坐标,整个垫在小克后面画):轴心 (x, y) = crankAxis,握把 (hx, hy) = crankGrip(都按 [x + s·本地] 换到画面),机身的腿一直插到 ground。
+ * 握把是一根竖着的短棍,比手长一截:手盖在上面,上下各露一头,看得出是攥着。depth / side 用不上了,留着不报错;layer = 'front' 不画东西。
  */
-export const Crank: React.FC<{ x: number; y: number; hx: number; hy: number; depth: number; ground: number; s?: number; side?: Side; layer?: 'back' | 'front' | 'all' }> = ({ x, y, hx, hy, depth, ground, s = 1, side = 'R', layer = 'all' }) => {
-  const d = sgn(side);
-  const near = depth >= 0;
-  const g = (10 + 3 * depth) * s;
-  const handle = (
-    <g>
-      <rect x={x - 3 * s} y={Math.min(y, hy)} width={6 * s} height={Math.abs(hy - y)} fill={near ? '#b9c2d6' : '#7f8aa6'} />
-      <rect x={hx - g / 2} y={hy - g / 2} width={g} height={g} fill={near ? '#ffd34d' : '#b8912c'} />
-    </g>
-  );
-  const body = (
-    <g>
-      <rect x={d > 0 ? x + 4 * s : x - 44 * s} y={y - 15 * s} width={40 * s} height={30 * s} fill="#55617f" />
-      <rect x={d > 0 ? x + 4 * s : x - 44 * s} y={y - 15 * s} width={40 * s} height={6 * s} fill="#6c7896" />
-      <rect x={d > 0 ? x + 18 * s : x - 30 * s} y={y + 15 * s} width={12 * s} height={Math.max(0, ground - y - 15 * s)} fill="#3f4a66" />
-      <rect x={x - 6 * s} y={y - 6 * s} width={12 * s} height={12 * s} fill="#8b8f99" />
-    </g>
-  );
+export const Crank: React.FC<{ x: number; y: number; hx: number; hy: number; depth?: number; ground: number; s?: number; side?: Side; layer?: 'back' | 'front' | 'all' }> = ({ x, y, hx, hy, ground, s = 1, layer = 'all' }) => {
+  if (layer === 'front') return null;
+  const len = Math.hypot(hx - x, hy - y);
+  const ang = (Math.atan2(hy - y, hx - x) * 180) / Math.PI;
   return (
     <g>
-      {layer !== 'front' && !near ? handle : null}
-      {layer !== 'front' ? body : null}
-      {layer !== 'back' && near ? handle : null}
+      <rect x={x - 7 * s} y={y + 20 * s} width={14 * s} height={Math.max(0, ground - y - 20 * s)} fill="#3f4a66" />
+      <rect x={x - 22 * s} y={y - 22 * s} width={44 * s} height={44 * s} fill="#55617f" />
+      <rect x={x - 22 * s} y={y - 22 * s} width={44 * s} height={6 * s} fill="#6c7896" />
+      <rect x={-3 * s} y={-3 * s} width={len + 6 * s} height={6 * s} fill="#b9c2d6" transform={`translate(${x} ${y}) rotate(${ang})`} />
+      <rect x={x - 5 * s} y={y - 5 * s} width={10 * s} height={10 * s} fill="#8b8f99" />
+      <rect x={hx - 4 * s} y={hy - 14 * s} width={8 * s} height={28 * s} fill="#ffd34d" />
     </g>
   );
 };
@@ -423,7 +449,7 @@ export function rummage(f: number, o: RummageOpt): Act | null {
 export const Parcel: React.FC = () => (
   <Bits rows={['..RR..', 'BBRRBB', 'BBRRBB', 'RRRRRR', 'BBRRBB', 'BBRRBB']} c={4} fills={{ B: '#f2c879', R: '#e0483a' }} cy={-6} />
 );
-/** 递过去:from 起东西(item)在手上;at 帧先往回一收再伸出去(身子跟着探),等着;take 帧对方接走,手一轻往上一弹,再收回来、笑。take 之后东西归对方画 */
+/** 递过去:from 起东西(item)端在胸前;at 帧先往回一收再伸到身侧外面(身子跟着探),等着;take 帧对方接走,手一轻往上一弹,再收回来、笑。take 之后东西归对方画 */
 export function handOver(f: number, o: { at: number; take: number; from?: number; side?: Side; item?: React.ReactNode }): Act | null {
   const { at, take, from = at - 30, side = 'R' } = o;
   if (f < from || f > take + 26) return null;
@@ -433,9 +459,11 @@ export function handOver(f: number, o: { at: number; take: number; from?: number
   const back = sineIO(u(f, take + 5, 10));
   const wait = f >= at + 10 && f < take ? 3 * Math.sin((f - at - 10) * 0.45) : 0;
   const light = f >= take ? 18 * thump(f - take, 0.3, 0.7) : 0;
+  // 手:平时把东西端在胸前;at 前往回一收(预备),伸出去递到身侧外面(冲过头再回一点),等的时候轻轻掂;被接走手一轻往上弹一下,再收回身侧
+  const reach = Math.min(1.12, out);
+  const to: Vec = [d * (lerp(2, 82, reach) - 7 * pre), lerp(-22, -42, reach) + 2 * pre + 0.6 * wait - 0.5 * light];
   return {
-    ...armOf(side, 12 + (40 * out + wait + light) * (1 - back)),
-    ...holdOf(side, f < take ? (o.item === undefined ? <Parcel /> : o.item) : null),
+    ...frontOf(side, { to, k: 1 - back, hold: f < take ? (o.item === undefined ? <Parcel /> : o.item) : undefined }),
     ...plant(d * ((8 * Math.min(1.1, out) + 0.4 * wait) * (1 - back) - 5 * pre)),
     squash: 1 - 0.05 * pre,
     look: [d * 4 * clamp01(out) * (1 - back), 0],
@@ -534,27 +562,35 @@ export function juggle(f: number, o: { at: number; until: number; tempo?: number
 }
 
 // ───────── 敬礼 ─────────
-/** 敬礼:at 前微微一沉,at 帧 2 帧内手啪地举到额边(手掌平搭在眉上)、身子拔直、脚跟一并、手颤一下定住;out 帧利落放下 */
+/** 敬礼:at 前往下一沉,at 起 2 帧手啪地到额角(手掌放平搭在眉上)、身子拔直(腿伸长)、脚跟一并、手颤两下定住;out 帧利落放下 */
 export function salute(f: number, o: { at: number; out?: number; side?: Side }): Act | null {
   const { at, out = at + 40, side = 'R' } = o;
-  if (f < at - 5 || f > out + 9) return null;
+  if (f < at - 6 || f > out + 12) return null;
   const d = sgn(side);
   const T = f - at, E = f - out;
-  const pre = T < 0 ? Math.sin(u(f, at - 5, 5) * Math.PI * 0.5) : 0;
-  const upK = T < 0 ? 0 : E < 0 ? clamp01(T / 2) : 1 - clamp01(E / 3);
-  const buzz = T >= 2 && E < 0 ? thump(T - 2, 0.5, 1.6) : 0;
-  const down = E >= 0 ? thump(E - 3, 0.4, 0.9) * (E >= 3 ? 1 : 0) : 0;
-  const snap = T >= 0 && T < 4;
+  const lin = (t: number) => t;
+  // 手:at 起 2 帧甩到额角(冲过头一点),颤两下定住;out 起 3 帧利落放下
+  const k = E < 0 ? poses(T, [[0, 0], [2, 1.12], [3, 0.95], [4, 1.03], [5, 1]], lin) : 1 - quadIn(E / 3);
+  const kc = clamp01(k);
+  // 身子:先往下一沉(预备),跟着手一下拔直(腿伸长、冲过头),定住;放下时落回来,压一下再回正
+  const tall = E < 0 ? poses(T, [[-6, 1], [-1, 0.8], [2, 1.42], [5, 1.22], [8, 1.26]]) : poses(E, [[0, 1.26], [3, 0.86], [7, 1.05], [11, 1]]);
+  const sq = E < 0 ? poses(T, [[-6, 1], [-1, 0.95], [2, 1.08], [5, 1.02], [8, 1.03]]) : poses(E, [[0, 1.03], [3, 0.95], [7, 1.01], [11, 1]]);
+  // 脚跟一并:四条腿往中间收;到位前那一帧外侧两只脚抬一下再跺下去
+  const stamp = 4 * Math.max(0, 1 - Math.abs(T - 1));
   return {
-    // 手斜着举到头角外侧,手掌平着搭回眉上(胳膊肘朝外的那个三角)
-    ...armOf(side, 12 + 93 * upK + 5 * buzz),
-    ...holdOf(side, upK > 0.9 ? <Palm d={d} ext={28} h={9} y={-13} /> : null),
-    squash: (1 - 0.06 * pre) * (1 + 0.07 * upK + 0.03 * buzz - 0.04 * down),
-    dy: snap ? -3 * Math.sin((Math.PI * T) / 4) : 0,
-    lean: d * -1.5 * pre,
+    // 前臂从身侧的胳膊肘斜着上去,手掌放平搭在这一侧眉毛上面
+    ...frontOf(side, {
+      to: [d * 35, -63],
+      k,
+      hand: [22, 7],
+      hold: T >= 2 && T <= 5 ? <Ticks x={d * 12} y={-1} d={d} w={T - 2} /> : undefined,
+    }),
+    squash: sq,
+    legLen: tall,
+    legSwing: [4 * kc, 2 * kc, -2 * kc, -4 * kc],
+    legLift: [stamp, 0, 0, stamp],
     look: [0, 0],
     face: { eyes: 'dot', brows: 'firm' },
-    above: snap ? <Loc><Ticks x={handAt(105, side)[0] + d * 4} y={-78} d={d} w={T} /></Loc> : undefined,
   };
 }
 
@@ -562,41 +598,60 @@ export function salute(f: number, o: { at: number; out?: number; side?: Side }):
 export type DustOffOpt = { at: number; times?: number; gap?: number };
 /** 每一下拍到身上的帧(单数下右手、双数下左手) */
 export const dustOffPats = ({ at, times = 4, gap = 8 }: DustOffOpt) => Array.from({ length: times }, (_, i) => at + i * Math.max(6, gap));
-/** 拍灰:at 起两只手轮流抬起来往身上拍,一共 times 下、隔 gap 帧;每拍一下身子往另一边一让、那一侧飞出几粒灰;拍完满意地一笑 */
+/** 拍灰:at 起两只手轮流在身前拍(先肚子两下,再两边肩头),一共 times 下、隔 gap 帧;每拍一下身子一让、拍到的地方飞出几粒灰,拍肩头时侧脸去看;拍完满意地一笑 */
 export function dustOff(f: number, o: DustOffOpt): Act | null {
   const pats = dustOffPats(o);
   const last = pats[pats.length - 1];
-  if (f < o.at - 6 || f > last + 22) return null;
-  const bump = (t: number) => (t < -5 ? 0 : t < -1 ? 76 * sineIO((t + 5) / 4) : t <= 0 ? 76 * -t : t < 4 ? 14 * Math.sin((Math.PI * t) / 4) : 0);
-  let aR = 12, aL = 12, lean = 0, hit = 0;
+  if (f < o.at - 7 || f > last + 22) return null;
+  // 第 i 下谁拍、拍哪:前两下拍肚子(手伸到对面那半边),后两下拍自己这边的肩头,四下一轮
+  const who = (i: number) => (i % 2 ? -1 : 1);
+  const belly = (i: number) => i % 4 < 2;
+  const spot = (i: number): Vec => (belly(i) ? [-who(i) * 13, -24] : [who(i) * 33, -66]);
+  // 一只手的一下:−6 → −2 帧提到位、手抬离身子(预备),2 帧拍下去,贴 1 帧,弹起一点,再收回身侧
+  const handOf = (d: number): FrontHand | undefined => {
+    let h: FrontHand | undefined;
+    pats.forEach((p, i) => {
+      const t = f - p;
+      if (who(i) !== d || t < -6 || t >= 6) return;
+      const [x, y] = spot(i);
+      const away = t < -2 ? 1 : t < 0 ? (t / 2) ** 2 : t < 1 ? 0 : t < 3 ? 0.35 * Math.sin((Math.PI * (t - 1)) / 2) : 0;
+      const off: Vec = belly(i) ? [d * 14, -5] : [d * 5, -13];
+      h = { to: [x + off[0] * away, y + off[1] * away], k: t < 0 ? sineIO(u(t, -6, 4)) : 1 - quadIn(u(t, 3, 3)), hand: belly(i) ? [16, 16] : [18, 10] };
+    });
+    return h;
+  };
+  let lean = 0, hit = 0, turn = 0;
   pats.forEach((p, i) => {
     const t = f - p;
-    const d = i % 2 ? -1 : 1;
-    if (d > 0) aR += bump(t);
-    else aL += bump(t);
-    lean += -d * 4.5 * thump(t, 0.4, 0.7);
+    lean += (belly(i) ? who(i) : -who(i)) * 4 * thump(t, 0.4, 0.7);
     hit += thump(t, 0.4, 0.9);
+    // 拍肩头时侧过脸去看那边
+    if (!belly(i)) turn += who(i) * 0.45 * Math.sin(Math.PI * u(t, -5, 10));
   });
   const done = f > last + 4;
+  const hL = handOf(-1), hR = handOf(1);
   return {
-    aL,
-    aR,
+    ...(hL ? { frontL: hL } : {}),
+    ...(hR ? { frontR: hR } : {}),
     ...plant(lean),
     squash: 1 - 0.05 * hit,
+    turn,
     look: done ? [0, 0] : [0, 3],
     face: done ? { eyes: 'happy', blush: 0.5 } : undefined,
+    // 灰比手留得久(手收回去了灰还在飘),所以还画在头顶那层
     above: (
       <Loc>
         {pats.map((p, i) => {
           const t = f - p;
           if (t < 0 || t > 13) return null;
-          const d = i % 2 ? -1 : 1;
+          const [x, y] = spot(i);
+          const dir = Math.sign(x);
           const e = 1 - Math.pow(1 - t / 13, 2);
           return (
             <g key={i} opacity={Math.min(1, 1.5 * (1 - t / 14))}>
               {[0, 1, 2, 3].map((j) => {
-                const c = (11 - 1.5 * j) * (1 - 0.45 * e);
-                return <rect key={j} x={d * (48 + (14 + 9 * j) * e) - c / 2} y={-34 - (j * 9 + 4) * e - (j % 2) * 8 + 5 * e * e - c / 2} width={c} height={c} fill={DUSTY} />;
+                const c = (10 - 1.5 * j) * (1 - 0.45 * e);
+                return <rect key={j} x={x + dir * (6 + (16 + 9 * j) * e) - c / 2} y={y - (j * 8 + 4) * e - (j % 2) * 7 + 5 * e * e - c / 2} width={c} height={c} fill={DUSTY} />;
               })}
             </g>
           );

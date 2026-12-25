@@ -15,10 +15,11 @@
 
 - `src/pixel/`:像素小克。`act.tsx` 基础动作和合成 `keAct`,`throw.tsx` 扔接躲,`work.tsx` 干活,`more.tsx` 后来加的,`mood.tsx` 情绪,`moves.tsx` 位移,`hands.tsx` 手上的活,`talk.tsx` 讲解和交流,`stunt.tsx` 被外力折腾(这 5 个各 15 个动作,12-25 加),`props.tsx` 道具,`PixelKe.tsx` 本体,`ClawdClip.tsx` 播原图动画,`BarKe.tsx` 进度条里的小克。
   - 同名注意:`duck` 和 `shrug` 在 `throw.tsx` 和 `more.tsx` 里各有一个,是两个不同的动作,引用时看清从哪个文件来;`toss` 在 `throw.tsx` 和 `work.tsx` 里也各有一个。
-  - 12-25 加的 5 组有几处用法要留意:① 小克的手够不到脸前,`talk.tsx` 的 `FrontArm`(补画的一截前臂)挂在 `holdL` / `holdR` 上,用这些动作时手里不能再拿道具;② 染色和转身不在动作层里,要另配:`fumeTint` / `shiverTint` / `sulkTurn`(mood)、`spinTurn`(moves),写法看各自的样张;③ 冰壳 `IceShell`、电火花 `ZapFx` 要叠在小克上面画;④ `hangOn` / `swingAcross` / `springUp` / `quake` 的 `s` 要和 `keAct` 底座填同一个数;⑤ 这 5 组基本按没转身写的,翻转后的样子没实测。
+  - **本体 12-25 加了五样**(都是动作层里的可选项,不写就和原来一样,样张 `BodySheet`):`frontL` / `frontR` 伸到身前的手(捂嘴、敬礼、合掌、竖指头,手里的东西放它的 `hold`);`turn` 侧脸(-1..1,看得出朝哪边);`legLen` 腿长(踮脚 / 蹲);`legLift` / `legSwing` 单条腿抬、摆;`leanFeet` 歪身时脚钉地。`more.tsx` 的 `onKe` 认得 `legLen` 和 `leanFeet`。
+  - 12-25 加的 5 组有几处用法要留意:① 染色和背身不在动作层里,要另配:`fumeTint` / `shiverTint` / `sulkTurn`(mood)、`spinTurn`(moves),写法看各自的样张;② 冰壳 `IceShell`、电火花 `ZapFx` 要叠在小克上面画;③ `hangOn` / `swingAcross` / `springUp` / `quake` / `crawl` / `climb` 的 `s` 要和 `keAct` 底座填同一个数;④ 这 5 组基本按没翻转(`flip`)写的,往左的镜像版大多没实测,用之前先抽帧看;⑤ 不少动作占着头顶那格 `above`,和别的也写 `above` 的动作叠用,后写的盖掉前面的。
 - `src/critter/`:圆角卡通版小克 / 小金(`Ke` / `Qing`)和章节进度条 `XiaokeChapterBarLayer`。
 - `src/tokens.ts`:用到的几个颜色和字体(值和 `cyxj-remotion/theme.ts` 一致;那边改了蓝色、墨色或字体,这里跟着改)。
-- 样张:`ActSheet` / `ExtraSheet` / `MoodSheet` / `MovesSheet` / `HandsSheet` / `TalkSheet` / `StuntSheet` / `KeSheet` / `ClawdGallery`(`src/Root.tsx`)。
+- 样张:`ActSheet` / `ExtraSheet` / `BodySheet` / `MoodSheet` / `MovesSheet` / `HandsSheet` / `TalkSheet` / `StuntSheet` / `KeSheet` / `ClawdGallery`(`src/Root.tsx`)。
 
 ## 片子怎么用
 

@@ -9,7 +9,7 @@ import { PixelKe } from './PixelKe';
 import { type Act, Dust, ImpactRing, KeShadow, autoBlink, clamp01, keAct, lerp, shadowOf } from './act';
 import { type KeState, onKe } from './more';
 import {
-  Crank, Parcel, Pile, TugRope, applaud, countOff, crank, crankAxis, crankDepth, dustOff, hammer, hammerHitAt, handAt, handOver, hug, hugSqueeze, juggle, rummage, salute, scratchHead, stretch, thumbsUp, tug, wipeSweat,
+  Crank, Parcel, Pile, TugRope, applaud, countOff, crank, crankAxis, crankGrip, dustOff, hammer, hammerHitAt, handAt, handOver, hug, hugSqueeze, juggle, rummage, salute, scratchHead, stretch, thumbsUp, tug, wipeSweat,
 } from './hands';
 
 const LOOP = 120;
@@ -20,10 +20,11 @@ type Cell = { name: string; loop?: number; act: (f: number) => (Act | null)[]; f
 const BEATS = [30, 62, 94];
 const HUG = { at: 34, until: 88, reach: 26 };
 const CRANK = { at: 12, until: 108 };
-const crankAt = (f: number, x: number, y: number, p: KeState, layer: 'back' | 'front') => {
+// 把手整个垫在小克后面:轴心和握把都是他身上的本地坐标,乘上大小挪到画面里(手钉在握把上,不用再追手的位置)
+const crankAt = (f: number, x: number, y: number) => {
   const [ax, ay] = crankAxis('R');
-  const [hx, hy] = onKe(p, ...handAt(p.aR ?? 12, 'R'));
-  return <Crank x={x + S * ax} y={y + S * ay} hx={hx} hy={hy} depth={crankDepth(f, CRANK)} ground={y} s={S} layer={layer} />;
+  const [gx, gy] = crankGrip(f, CRANK);
+  return <Crank x={x + S * ax} y={y + S * ay} hx={x + S * gx} hy={y + S * gy} ground={y} s={S} />;
 };
 const hit = (f: number) => BEATS.reduce((n, b) => n + (f < b ? 0 : Math.exp(-0.4 * (f - b)) * Math.cos(0.9 * (f - b))), 0);
 
@@ -47,8 +48,7 @@ const CELLS: Cell[] = [
   {
     name: 'crank 摇把手',
     act: (f) => [crank(f, CRANK)],
-    fx: (f, x, y, p) => crankAt(f, x, y, p, 'back'),
-    front: (f, x, y, p) => crankAt(f, x, y, p, 'front'),
+    fx: (f, x, y) => crankAt(f, x, y),
   },
   {
     name: 'hammer 抡锤子',
@@ -78,8 +78,8 @@ const CELLS: Cell[] = [
       const hx = lerp(x + 200, x + 118, k);
       return (
         <g>
-          <rect x={hx} y={y - 96} width={Math.max(0, x + 214 - hx)} height={26} fill={colors.blue} />
-          {f >= 64 && f < 80 ? <g transform={`translate(${hx + 14} ${y - 96}) scale(${S})`}><Parcel /></g> : null}
+          <rect x={hx} y={y - 68} width={Math.max(0, x + 214 - hx)} height={26} fill={colors.blue} />
+          {f >= 64 && f < 80 ? <g transform={`translate(${hx + 14} ${y - 68}) scale(${S})`}><Parcel /></g> : null}
         </g>
       );
     },

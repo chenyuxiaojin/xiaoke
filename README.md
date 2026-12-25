@@ -14,12 +14,13 @@ pnpm run art     # 取小克的像素原图(不在本仓库里,原因见下面�
 pnpm run dev     # 打开 Remotion Studio
 ```
 
-Studio 里有九张样张:
+Studio 里有十张样张(另有一条 `NewActsReel`,把后五张连起来放):
 
 | 样张 | 看什么 |
 |---|---|
 | `ActSheet` | 基础动作,每个动作一格,循环演 |
 | `ExtraSheet` | 扔接躲、干活、后来加的 |
+| `BodySheet` | 本体的本事:手伸到身前、侧脸、踮脚、单抬一只脚、歪身时脚钉地 |
 | `MoodSheet` | 情绪 |
 | `MovesSheet` | 位移 |
 | `HandsSheet` | 手上的活 |

@@ -2,32 +2,36 @@
  * 讲解和交流的动作(act.tsx 只加不改,新动作放这里)。用法同 act.tsx:每个函数返回一层 Act(或 null),交给 keAct 合成。
  *   讲解 explain · 摆手说不 sayNo · 嘘 hush · 托腮想 ponder · 鞠躬 bow · 击掌 highFive · 侧耳听 eavesdrop · 喊话 callOut
  *   请看 present · 捂脸 facepalm · 说悄悄话 whisper · 争辩 argue · 注意 pointUp · 等得不耐烦 tapFoot · 左右张望 lookAround
- *   小特效(像素画法):声波 SoundWaves · 拍到的火花 SlapSpark · 伸到身前的手 FrontArm
+ *   小特效(像素画法):声波 SoundWaves · 拍到的火花 SlapSpark
  * 方向约定同 more.tsx:dir / side 都是小克「本地」方向(+1 = 他没转身时的画面右边);转身(flip)后由调用处换算。
  * 每个动作都是 预备(反方向一点)→ 发力 → 冲过头 → 回落停稳(disney-animation-rule-skill);时间只收帧号,不带任何场景内容。
  *
- * 伸到身前的手(嘘、托腮、抱手这类):这个角色的手只会从身侧往上举,伸不到脸前。所以身侧那一小块留着当「胳膊肘」,
- *   前臂和手照原图的画法补一块同色方块 + 一圈接触阴影(原图 clawd-coffee-hand 里手压在身上时就是这么画的),挂在 holdL / holdR 上,
- *   跟着身子一起压扁、倾斜。眼睛画在手的上面,所以这些手都摆在眼睛下面或旁边,不去盖眼睛。
- *   只有捂脸要盖住眼睛:那只手挂在 above 上(above 画在最上层),它只跟这一层自己的压扁和歪身走——
- *   捂脸时别的层再叠 lean / squash,手会和脸错开一点。
+ * 伸到身前的手(嘘、托腮、抱手、捂脸这类)用本体的 frontL / frontR(见 PixelKe 的 FrontHand),手里拿东西的位置 holdL / holdR 不占。
+ *   有对象的动作用 turn 侧过脸朝着对方;侧过一半以上(|turn| > 0.5)远的那只手会藏到身后,所以这时只用近的那只手。
+ *   身子坐标备查(原点 = 脚底中心,向上为负):身子 x ±44、y −72…−16;眼睛中心 (±24, −48)、高 16;嘴的位置约 y −30;胳膊肘 (±55, −40)。
  */
 import React from 'react';
 import { poses } from '../poses';
 import { type Act, clamp01, expoOut, lerp, overshoot, quadIn } from './act';
-import { Bits, KE_BODY, KeMark } from './PixelKe';
+import { Bits, KE_BODY, KeMark, type FrontHand } from './PixelKe';
 
-type Vec = [number, number];
 type Dir = 1 | -1;
 const u = (f: number, a: number, d: number) => clamp01((f - a) / Math.max(1e-6, d));
 const sm = (t: number) => t * t * (3 - 2 * t);
 const armOf = (side: Dir, v: number): Act => (side > 0 ? { aR: v } : { aL: v });
 const holdOf = (side: Dir, node: React.ReactNode): Act => (side > 0 ? { holdR: node } : { holdL: node });
+/** 一层「手伸到身前」:哪只手、伸成什么样 */
+const frontOf = (side: Dir, h: FrontHand): Act => (side > 0 ? { frontR: h } : { frontL: h });
+/** 侧脸时眼睛(和嘴)横着挪多少:和 PixelKe 一致(一格 8 × 1.75) */
+const TURN_X = 14;
+/** 四条腿各自的数(外左、内左、内右、外右),dir = −1 时左右对调 */
+const legsOf = (dir: Dir, v: number[]) => (dir > 0 ? v : [...v].reverse());
+/** 以一侧最外面的脚为轴歪身(leanFeet)时,轴到另外三条腿的距离:外侧远的、里面远的、里面近的 */
+const BOW_LEG = [68, 52, 20];
 
 // ───────── 小特效 ─────────
-/** 特效定色:声波 / 火花用的暖白;手压在身上的接触阴影(取自原图) */
+/** 特效定色:声波 / 火花用的暖白 */
 const FX = '#fff2b8';
-const SHADE = '#A85A3A';
 
 const ARCS = [
   ['X.', '.X', '.X', 'X.'],
@@ -74,51 +78,6 @@ export const SlapSpark: React.FC<{ f: number; at: number; r?: number; c?: number
   );
 };
 
-/** 手端(holdL / holdR 的原点)在身子坐标里的位置:和 PixelKe 摆手的算法一致(身子 11×7 格、手 2×2 格,一格 8) */
-const tipOf = (side: Dir, ang: number): Vec => {
-  const r = clamp01((ang - 12) / 150);
-  const up = (r * Math.PI) / 2;
-  const len = 16 + 8 * Math.sin(up) - 4.8;
-  return [side * (43 - 7 * r + len * Math.cos(up)), -40 - 24 * r - len * Math.sin(up)];
-};
-/** 前臂多粗(比手细一圈,看得出哪块是手) */
-const FORE = 11;
-/** 前臂 + 手两块形状,身子坐标(原点 = 脚底中心)。先画一圈只留在身子范围里的接触阴影(下边厚一点),再画本色:胳膊和手连成一整块,外面一圈深色边 */
-const armShapes = (elbow: Vec, wrist: Vec, handAt: Vec, hand: Vec, finger?: Vec) => {
-  const len = Math.hypot(wrist[0] - elbow[0], wrist[1] - elbow[1]);
-  const rot = (Math.atan2(wrist[1] - elbow[1], wrist[0] - elbow[0]) * 180) / Math.PI;
-  const shapes = (g: number, fill: string) => (
-    <g fill={fill}>
-      <rect x={-g} y={-FORE / 2 - g} width={len + 2 * g} height={FORE + 2 * g} transform={`translate(${elbow[0]} ${elbow[1]}) rotate(${rot})`} />
-      <rect x={handAt[0] - hand[0] / 2 - g} y={handAt[1] - hand[1] / 2 - g} width={hand[0] + 2 * g} height={hand[1] + 2 * g} />
-      {finger ? <rect x={handAt[0] - finger[0] / 2 - g} y={handAt[1] - hand[1] / 2 - finger[1] - g + 1} width={finger[0] + 2 * g} height={finger[1] + 2 * g} /> : null}
-    </g>
-  );
-  return (
-    <>
-      <svg x={-44} y={-72} width={88} height={56} viewBox="-44 -72 88 56" overflow="hidden">
-        <g transform="translate(0 1)">{shapes(3, SHADE)}</g>
-      </svg>
-      {shapes(0, KE_BODY)}
-    </>
-  );
-};
-/**
- * 伸到身前的手,给 holdL / holdR 用。side = 哪只手;to = 手腕伸到身子坐标的哪一点(原点 = 脚底中心,向上为负);
- * k = 0..1 从身侧伸过去的程度;hand = 手那一块的宽高;off = 手相对手腕偏多少;finger = 手上竖起一根指头的宽高;ang = 这只手此刻的 aL / aR
- */
-export const FrontArm: React.FC<{ side: Dir; to: Vec; k?: number; hand?: Vec; off?: Vec; finger?: Vec; ang?: number }> = ({ side, to, k = 1, hand = [16, 16], off = [0, 0], finger, ang = 12 }) => {
-  if (k <= 0.03) return null;
-  const tip = tipOf(side, ang);
-  const kk = clamp01(k);
-  const elbow: Vec = [tip[0] - side * 4, tip[1]];
-  const wrist: Vec = [lerp(elbow[0], to[0], k), lerp(elbow[1], to[1], k)];
-  const size: Vec = [lerp(16, hand[0], kk), lerp(16, hand[1], kk)];
-  return <g transform={`translate(${-tip[0]} ${-tip[1]})`}>{armShapes(elbow, wrist, [wrist[0] + off[0] * kk, wrist[1] + off[1] * kk], size, finger && kk > 0.6 ? [finger[0], finger[1] * u(kk, 0.6, 0.4)] : undefined)}</g>;
-};
-/** 一层「手伸到身前」:哪只手、伸到哪、伸了几成。身侧那只真手按平放算(12),所以顺手把它钉在 12 */
-const front = (side: Dir, to: Vec, k: number, extra: { hand?: Vec; off?: Vec; finger?: Vec } = {}): Act => ({ ...armOf(side, 12), ...holdOf(side, <FrontArm side={side} to={to} k={k} {...extra} />) });
-
 // ───────── 讲解、摆手、嘘、托腮 ─────────
 
 /** 一下重音里手的起落:先往下一收(3 帧)→ 2 帧甩上去 → 晃着落回。w = 离重音那一帧过了几帧 */
@@ -148,41 +107,57 @@ export function explain(f: number, o: { beats: number[]; until?: number; k?: num
   return { aR: 12 + (46 + 66 * k * r) * on, aL: 12 + (46 + 66 * k * l) * on, squash: 1 - 0.05 * k * dip * on, lean: 3 * k * sw * on, look: [2 * sw * on, 0] };
 }
 
-/** 摆手说不:两只手伸到身前左右摆,闭眼摇头,身子往 away 那边让。at 开始,until 收;away = 本地往哪边让;k = 幅度 */
+/**
+ * 摆手说不:两只手掌竖着举到脸两旁,一起左右摆(左手晚一拍),摇头(脸朝手的反方向转)、闭眼,身子往 away 那边让。
+ * at 开始,until 收;away = 本地往哪边让;k = 幅度
+ */
 export function sayNo(f: number, o: { at: number; until: number; away?: Dir; k?: number }): Act | null {
   const { at, until, away = -1, k = 1 } = o;
   if (f < at - 4 || f > until + 10) return null;
   const pre = f < at ? Math.sin(u(f, at - 4, 4) * Math.PI * 0.5) : 0;
   const on = f < until ? overshoot(f, at, 9, 0.12) : 1 - sm(u(f, until, 9));
-  const wag = Math.sin((f - at) * 0.78) * clamp01(on) * (f < until ? 1 : 0.3);
-  const y = -31 - 1.5 * Math.abs(wag);
+  const amp = clamp01(on) * (f < until ? 1 : 0.3);
+  const wag = Math.sin((f - at) * 0.62) * amp;
+  const wagL = Math.sin((f - at - 1.5) * 0.62) * amp;
+  // 手掌举在脸两旁(眼睛外侧,不挡眼):摆到里头整只手在身子上,摆到外头整只手探出身子轮廓,剪影上看得见
+  const palm = (side: Dir, w: number): FrontHand => ({ to: [side * 57 + 15 * k * w, -50 + 2 * Math.abs(w)], k: on, hand: [15, 22], off: [0, -10] });
   return {
-    aL: 12,
-    aR: 12,
-    holdR: <FrontArm side={1} to={[22 + 12 * k * wag, y]} k={on} hand={[13, 19]} />,
-    holdL: <FrontArm side={-1} to={[-22 + 12 * k * wag, y]} k={on} hand={[13, 19]} />,
-    lean: away * (5 * k * on - 2.5 * pre),
-    dx: away * (8 * k * on - 2 * pre),
+    frontR: palm(1, wag),
+    frontL: palm(-1, wagL),
+    turn: -0.32 * wag,
+    lean: away * (4 * k * on - 2.5 * pre),
+    dx: away * (7 * k * on - 2 * pre),
     squash: 1 - 0.04 * clamp01(on) + 0.03 * pre,
-    look: [-3.5 * wag, 0],
     face: { eyes: on > 0.5 ? 'closed' : undefined, brows: 'worry' },
   };
 }
 
-/** 嘘:一只手伸到嘴前竖起一根指头,身子先一提再压低、往 dir 那边凑近。at 开始,until 收;dir = 本地往哪边凑(0 = 正对镜头);side = 哪只手 */
+/**
+ * 嘘:先一提,再压低身子(腿也蹲下去)往 dir 那边凑过去,一只手伸到嘴前竖起一根指头(指头在两眼正下方),定住,只有身子很轻地起伏。
+ * at 开始,until 收;dir = 本地往哪边凑(0 = 正对镜头);side = 哪只手
+ */
 export function hush(f: number, o: { at: number; until: number; dir?: Dir | 0; side?: Dir }): Act | null {
   const { at, until, dir = 1, side = 1 } = o;
   if (f < at - 5 || f > until + 10) return null;
-  const q = poses(f, [[at - 5, 1], [at - 1, 1.06], [at + 4, 0.85], [at + 9, 0.9], [until, 0.9], [until + 5, 1.03], [until + 10, 1]]);
+  const q = poses(f, [[at - 5, 1], [at - 1, 1.06], [at + 4, 0.86], [at + 9, 0.91], [until, 0.91], [until + 5, 1.03], [until + 10, 1]]);
   const on = poses(f, [[at - 2, 0], [at + 4, 1.1], [at + 8, 1], [until, 1], [until + 7, 0]]);
+  // 指头晚两帧到,冲过头一点再定住
+  const hand = poses(f, [[at, 0], [at + 5, 1.08], [at + 9, 1], [until, 1], [until + 6, 0]]);
   const held = clamp01(on) * (f < until ? 1 : 0);
+  const turn = dir * 0.36 * clamp01(on);
+  const deg = dir * 5 * on;
+  // 歪过去时另一侧的腿伸长一点够着地(四只脚都不离地)
+  const tan = Math.tan((Math.abs(deg) * Math.PI) / 180);
   return {
-    ...front(side, [side * 2, -25], on, { hand: [14, 10], finger: [7, 17] }),
+    ...frontOf(side, { to: [turn * TURN_X, -23], k: hand, hand: [13, 11], finger: [6, 20] }),
+    turn,
     squash: q,
-    lean: dir * 4 * on,
-    dx: dir * 9 * on,
+    legLen: 1 - 0.3 * clamp01(on),
+    lean: deg,
+    leanFeet: true,
+    legLift: deg === 0 ? undefined : legsOf(deg > 0 ? 1 : -1, [-BOW_LEG[0] * tan, -BOW_LEG[1] * tan, -BOW_LEG[2] * tan, 0]),
+    dx: dir * 5 * on,
     dy: 0.8 * Math.sin((f - at) * 0.22) * held,
-    look: [dir * 3 * held, 0],
     face: { brows: held > 0.5 ? 'firm' : undefined },
   };
 }
@@ -195,7 +170,7 @@ export function ponder(f: number, o: { at: number; until: number; side?: Dir; ma
   const k = clamp01(on);
   const sway = Math.sin((f - at) * 0.085) * k;
   return {
-    ...front(side, [side * 23, -27], on, { hand: [17, 13] }),
+    ...frontOf(side, { to: [side * 23, -27], k: on, hand: [17, 13] }),
     squash: poses(f, [[at - 3, 1], [at, 0.95], [at + 8, 0.97], [until, 0.97], [until + 5, 1.02], [until + 10, 1]]),
     lean: side * 5 * on + 2 * sway,
     dx: side * 3 * k + 1.5 * sway,
@@ -206,28 +181,32 @@ export function ponder(f: number, o: { at: number; until: number; side?: Dir; ma
 
 // ───────── 鞠躬、击掌 ─────────
 
-/** 头顶那一面的颜色(鞠躬时露出来,比正面深一档) */
-const TOP = '#C4735B';
-/** 鞠躬:先挺直拔高,朝镜头弯下去(正面变矮、脸往下走、闭眼,头顶那一面露出来),停 hold 帧,起来略过头再站稳。at = 开始弯的帧;hold = 停几帧;k = 弯多深 */
-export function bow(f: number, o: { at: number; hold?: number; k?: number }): Act | null {
-  const { at, hold = 10, k = 1 } = o;
+/**
+ * 鞠躬(侧着鞠):先侧过脸朝 dir、挺直拔高往后一仰,再以前脚为轴往前弯下去(前腿蹲、后腿蹬直跟着够地、闭眼),停 hold 帧,起来略过头再站稳、脸转回来。
+ * at = 开始弯的帧;hold = 停几帧;k = 弯多深;dir = 本地朝哪边鞠
+ */
+export function bow(f: number, o: { at: number; hold?: number; k?: number; dir?: Dir }): Act | null {
+  const { at, hold = 10, k = 1, dir = 1 } = o;
   const up = at + 7 + hold;
-  if (f < at - 7 || f > up + 15) return null;
+  if (f < at - 9 || f > up + 16) return null;
   const b = poses(f, [[at - 7, 0], [at - 1, -0.2], [at + 5, 1.08], [at + 8, 1], [up, 1], [up + 7, -0.14], [up + 14, 0]]);
-  if (b <= 0) return { squash: 1 - 0.28 * b };
-  // 朝镜头折下去 th 度:正面变矮(高 × cos),头顶那一面露出来(深 34 × sin)。身子不该变宽,所以整体缩一点把压扁带来的变宽抵掉(宽 = s / √squash)
-  const th = (Math.min(1.1, b) * 52 * k * Math.PI) / 180;
-  const q = Math.cos(th) ** (2 / 3);
-  const tip = tipOf(-1, 12);
-  const topH = (34 * Math.sin(th)) / Math.cos(th);
+  // 脸先转过去(比弯腰早),起来以后晚一点才转回来
+  const face = sm(u(f, at - 9, 6)) * (1 - sm(u(f, up + 8, 8)));
+  const bb = Math.max(0, b);
+  const deg = 23 * k * b;
+  const rad = (Math.max(0, deg) * Math.PI) / 180;
+  // 前腿跪下去 sink 那么多(整个身子跟着沉),后面三条腿按离轴多远伸长去够地:四只脚都还踩在地上
+  const sink = 12 * k * Math.min(1.1, bb);
+  const leg = (d: number) => sink / Math.cos(rad) - d * Math.tan(rad);
   return {
-    squash: q,
-    s: Math.sqrt(q),
-    aL: 12,
-    aR: 12,
-    look: [0, 5 * clamp01(b)],
+    turn: dir * 0.8 * face,
+    lean: dir * deg,
+    leanFeet: true,
+    dy: sink,
+    legLift: legsOf(dir, [leg(BOW_LEG[0]), leg(BOW_LEG[1]), leg(BOW_LEG[2]), leg(0)]),
+    squash: 1 - 0.3 * Math.min(0, b) - 0.05 * Math.min(1, bb),
+    look: [0, 4 * Math.min(1, bb)],
     face: { eyes: b > 0.4 ? 'closed' : undefined },
-    holdL: <rect x={-44 - tip[0]} y={-72 - topH - tip[1]} width={88} height={topH + 0.5} fill={TOP} />,
   };
 }
 
@@ -261,10 +240,13 @@ export function eavesdrop(f: number, o: { at: number; until: number; dir?: Dir; 
     ...armOf(dir, 12 + (122 + 5 * Math.sin((f - at) * 0.5)) * Math.min(1.06, hand)),
     // 手掌往外一折,拢成一个兜
     ...holdOf(dir, hand > 0.6 ? <rect x={dir > 0 ? 3 : -14} y={-12} width={11} height={8} fill={KE_BODY} /> : null),
+    // 耳朵朝着声音,脸就往另一边偏一点(不过半,举着的那只手还在);歪过去时那一侧的脚钉在地上
+    turn: -dir * 0.4 * k,
     lean: dir * (9 * on - 3 * pre),
-    dx: dir * (8 * on - 2 * pre),
+    leanFeet: true,
+    dx: dir * (3 * on - 2 * pre),
     squash: 1 - 0.05 * k,
-    look: [-dir * 3 * k, -2 * k],
+    look: [0, -2 * k],
     face: { brows: k > 0.6 ? 'up' : undefined },
     above: waves ? <g transform={`translate(${dir * 82} 18)`}><SoundWaves f={f - at} dir={dir} inward c={5} k={Math.min(u(f, at + 8, 5), 1 - u(f, until - 2, 4))} /></g> : undefined,
   };
@@ -279,11 +261,13 @@ export function callOut(f: number, o: { at: number; until?: number; dir?: Dir | 
   const yell = f >= at && f < until ? 1 : 0;
   const wk = Math.min(u(f, at, 2), 1 - u(f, until - 3, 4));
   const wave = (d: Dir) => <g key={d} transform={`translate(${d * 66} 50)`}><SoundWaves f={f - at} dir={d} k={wk} c={5} /></g>;
+  // 朝 dir 喊就侧过脸(正好一半,两只手都还在),拢在嘴边的两只手跟着嘴一起挪
+  const turn = dir * 0.5 * Math.max(-1, Math.min(1, go));
+  const mx = turn * TURN_X;
   return {
-    aL: 12,
-    aR: 12,
-    holdR: <FrontArm side={1} to={[11, -30]} k={hands} hand={[8, 19]} />,
-    holdL: <FrontArm side={-1} to={[-11, -30]} k={hands} hand={[8, 19]} />,
+    turn,
+    frontR: { to: [mx + 11, -30], k: hands, hand: [8, 19] },
+    frontL: { to: [mx - 11, -30], k: hands, hand: [8, 19] },
     squash: poses(f, [[at - 11, 1], [at - 2, 1 + 0.09 * k], [at + 2, 1 - 0.1 * k], [at + 6, 0.95], [until, 0.96], [until + 5, 1.02], [until + 10, 1]]),
     lean: dir * 6 * k * go + Math.sin(f * 2.1) * 0.9 * yell,
     dx: dir * 10 * k * go,
@@ -309,7 +293,9 @@ export function present(f: number, o: { at: number; until: number; dir?: Dir }):
     lean: -dir * (5 * on - 3 * pre),
     dx: -dir * (10 * k - 3 * pre),
     squash: 1 - 0.06 * pre + 0.03 * k,
-    look: [dir * 4 * k * (1 - back), 0],
+    // 脸跟着手朝东西转过去,回头看观众那一眼转回正面
+    turn: dir * 0.5 * k * (1 - back),
+    look: [dir * 2 * k * (1 - back), 0],
     face: { eyes: back > 0.5 ? 'happy' : undefined },
   };
 }
@@ -321,50 +307,47 @@ export function facepalm(f: number, o: { at: number; until: number; side?: Dir }
   const { at, until, side = 1 } = o;
   if (f < at - 8 || f > until + 12) return null;
   const w = f - at;
-  const swing = f < at ? poses(f, [[at - 8, 12], [at - 3, 84], [at, 12]]) : 12;
-  const cover = f < at ? quadIn(u(f, at - 3, 3)) : 1 - sm(u(f, until, 8));
+  // 手先往外扬起来,落回身侧的同时(最后两帧)前手啪地盖到脸上
+  const swing = f < at ? poses(f, [[at - 8, 12], [at - 4, 84], [at - 2, 22], [at, 12]]) : 12;
+  const cover = f < at ? quadIn(u(f, at - 2, 2)) : 1 - sm(u(f, until, 8));
   const sag = sm(u(f, at + 3, 10)) * (1 - sm(u(f, until, 9)));
   const q = (f < at ? poses(f, [[at - 8, 1], [at - 3, 1.05], [at, 1]]) : 1 - 0.1 * Math.exp(-0.3 * w) * Math.cos(0.8 * w)) * (1 - 0.1 * sag);
-  const lean = -side * 4 * sag + 1.3 * Math.sin(w * 0.24) * sag;
-  const elbow: Vec = [side * 50, -40];
-  const wrist: Vec = [lerp(elbow[0], side * 15, cover), lerp(-40, -50, cover)];
   return {
     ...armOf(side, swing),
+    // 前手画在眼睛上面,跟着身子一起压扁和歪;火花挂在手心
+    ...frontOf(side, { to: [side * 15, -50], k: cover, hand: [56, 26], hold: <g transform={`translate(${-side * 3} -1)`}><SlapSpark f={f} at={at} r={34} /></g> }),
     squash: q,
-    lean,
+    lean: -side * 4 * sag + 1.3 * Math.sin(w * 0.24) * sag,
     dy: 2 * sag,
     face: { eyes: f >= at - 1 && f < until + 4 ? 'closed' : undefined, brows: f >= at - 3 ? 'worry' : undefined },
-    above:
-      cover > 0.03 ? (
-        // above 的原点在头顶上方 10(身子坐标 y = −82),且不跟身子压扁 / 歪:这里照这一层自己的 squash / lean 摆回身子坐标
-        <g transform={`translate(0 82) rotate(${lean} 0 -44) scale(${1 / Math.sqrt(q)} ${q})`}>
-          {armShapes(elbow, wrist, wrist, [lerp(16, 56, cover), lerp(16, 26, cover)])}
-          <g transform={`translate(${side * 12} -51)`}><SlapSpark f={f} at={at} r={34} /></g>
-        </g>
-      ) : undefined,
   };
 }
 
-/** 说悄悄话:往 dir 那边凑过去,外侧那只手竖起来挡在嘴边,先回头看一眼背后、再看一眼对方,然后一点一点地说(小声波)。at 开始,until 收 */
+/**
+ * 说悄悄话:先扭头往背后瞄一眼(身子往后缩一点 = 预备),再侧过脸朝 dir 凑过去(那一侧的脚钉在地上、身子压低),
+ * 近的那只手晚几帧竖到嘴边挡着,然后一点一点地说(小声波从手边出去)。at 开始凑,until 收;dir = 本地对方在哪边
+ */
 export function whisper(f: number, o: { at: number; until: number; dir?: Dir }): Act | null {
   const { at, until, dir = 1 } = o;
-  if (f < at - 4 || f > until + 10) return null;
-  const pre = f < at ? Math.sin(u(f, at - 4, 4) * Math.PI * 0.5) : 0;
+  if (f < at - 12 || f > until + 10) return null;
+  // 往背后瞄:不过半(远的那只手不藏),凑过去以后侧到八成
+  const turn = poses(f, [[at - 12, 0], [at - 8, -0.48], [at - 2, -0.48], [at + 4, 0.9], [at + 9, 0.8], [until, 0.8], [until + 8, 0]]);
+  const pre = poses(f, [[at - 12, 0], [at - 8, 1], [at - 2, 1], [at + 2, 0]]);
   const on = f < until ? overshoot(f, at, 10, 0.1) : 1 - sm(u(f, until, 9));
-  const hand = f < until ? sm(u(f, at + 3, 6)) : 1 - sm(u(f, until, 6));
+  const hand = f < until ? overshoot(f, at + 4, 8, 0.08) : 1 - sm(u(f, until, 6));
   const k = clamp01(on);
-  // 左右看一眼:−1 = 背后那边,+1 = 对方那边
-  const glance = poses(f, [[at + 9, 0], [at + 11, -1], [at + 18, -1], [at + 21, 1], [at + 27, 1], [at + 30, 0]]);
-  const talk = sm(u(f, at + 30, 4)) * (f < until ? 1 : 0);
-  const side = -dir as Dir;
+  const talk = sm(u(f, at + 16, 4)) * (f < until ? 1 : 0);
+  const bob = Math.abs(Math.sin((f - at) * 0.8)) * talk;
   return {
-    ...front(side, [side * 8, -30], hand, { hand: [8, 20] }),
-    lean: dir * (7 * on - 3 * pre),
-    dx: dir * (11 * on - 2 * pre),
-    squash: 1 - 0.07 * k - 0.03 * Math.abs(Math.sin((f - at) * 0.8)) * talk,
-    look: [dir * (4 * glance + 3 * talk), 0],
-    face: { brows: glance < -0.5 ? 'up' : undefined },
-    above: talk > 0 ? <g transform={`translate(${dir * 60} 54)`}><SoundWaves f={f - at} dir={dir} k={Math.min(talk, 1 - u(f, until - 3, 3)) * 0.8} c={3} step={4} /></g> : undefined,
+    ...frontOf(dir, { to: [dir * 28, -31 + 1.5 * bob], k: hand, hand: [8, 21] }),
+    turn: dir * turn,
+    lean: dir * (9 * on - 3 * pre),
+    leanFeet: true,
+    dx: dir * (4 * on - 3 * pre),
+    squash: 1 - 0.06 * k - 0.035 * bob,
+    legLen: 1 - 0.18 * k,
+    face: { brows: pre > 0.5 ? 'up' : undefined },
+    above: talk > 0 ? <g transform={`translate(${dir * 66} 56)`}><SoundWaves f={f - at} dir={dir} k={Math.min(talk, 1 - u(f, until - 3, 3)) * 0.8} c={3} step={4} /></g> : undefined,
   };
 }
 
@@ -387,7 +370,9 @@ export function argue(f: number, o: { at: number; until: number; dir?: Dir; k?: 
     lean: dir * ((2 + 6 * lunge * heat) * on - 4 * pre),
     dx: dir * (10 * lunge * heat * on - 3 * pre),
     squash: 1 - 0.07 * lunge * heat * on + 0.04 * Math.max(0, -Math.sin(ph)) * on,
-    look: [dir * 3 * on, 0],
+    // 脸朝着对方(不过半,两只手都还在挥)
+    turn: dir * 0.45 * on,
+    look: [dir * 2 * on, 0],
     face: { brows: on > 0.3 ? 'angry' : undefined, eyes: heat > 0.9 && lunge > 0.75 && on > 0.9 ? 'squeeze' : undefined },
   };
 }
@@ -426,7 +411,9 @@ export const tapFootHits = ({ at, until, beat = 10 }: TapFootOpt) => {
   for (let t = at + 6 + beat; t <= until; t += beat) hits.push(t);
   return hits;
 };
-/** 等得不耐烦:两只手抱在身前,脚一下一下点地(抬起来停一下、啪地落下),每三下往 dir 那边往下瞥一眼(像看表),皱着眉 */
+/** 点地的那只脚离身子中线多远(dir 那一侧最外面那条腿,连往前伸的那一点):扬尘放在 x + dir × 这个数 × 小克的 s */
+export const TAP_FOOT_X = 36;
+/** 等得不耐烦:两只手抱在身前,dir 那一侧最外面的一只脚一下一下点地(抬起来停一下、啪地落下,身子跟着一震),每三下往 dir 那边往下瞥一眼(像看表),皱着眉 */
 export function tapFoot(f: number, o: TapFootOpt): Act | null {
   const { at, until, beat = 10, dir = 1 } = o;
   if (f < at - 4 || f > until + 10) return null;
@@ -437,26 +424,30 @@ export function tapFoot(f: number, o: TapFootOpt): Act | null {
   const t = (f - at - 6 - n * beat) / beat;
   // 一下:前半拍抬起来,停一下,最后两成猛地落下
   const lift = tapping ? (t < 0.45 ? sm(t / 0.45) : t < 0.8 ? 1 : 1 - quadIn((t - 0.8) / 0.2)) : 0;
+  // 落地那一下身子一震(第一下之前没有)
+  const jolt = tapping && n > 0 ? Math.exp(-0.9 * t * beat) : 0;
   const peek = tapping && n % 3 === 2 ? Math.sin(Math.PI * t) ** 0.4 : 0;
   return {
-    aL: 12,
-    aR: 12,
-    holdR: <FrontArm side={1} to={[-15, -24]} k={on} hand={[14, 11]} />,
-    holdL: <FrontArm side={-1} to={[15, -29]} k={on} hand={[14, 11]} />,
-    // 脚:借走路的姿势,相位只在 0–0.95 之间来回(抬一组脚、身子跟着轻轻一颠),不往前走
-    ...(tapping ? { pose: 'walk' as const, phase: 0.95 * lift } : {}),
-    squash: 1 - 0.03 * k,
+    frontR: { to: [-15, -24], k: on, hand: [14, 11] },
+    frontL: { to: [15, -29], k: on, hand: [14, 11] },
+    // 只抬一只脚:抬起来的同时往外伸一点
+    legLift: legsOf(dir, [0, 0, 0, 10 * lift]),
+    legSwing: legsOf(dir, [0, 0, 0, dir * 5 * lift]),
+    squash: 1 - 0.03 * k - 0.025 * jolt,
+    lean: -dir * 1.2 * lift * k,
     look: [dir * 4 * peek, 3 * peek],
     face: { brows: k > 0.5 ? 'firm' : undefined, eyes: k > 0.5 && peek < 0.3 ? 'line' : undefined },
   };
 }
 
-/** 左右张望:一蹲再踮起脚拔高,一只手搭在眉毛上,身子和眼睛先往 side 那边探、停住,再甩到另一边,每 beat 帧换一边。at 开始,until 收 */
+/**
+ * 左右张望:一蹲再踮起脚(腿伸长),侧过脸往 side 那边探、停住看,再甩到另一边,每 beat 帧换一边;
+ * 朝哪边看,哪边的手搭在眉毛上(换边时这只放下、那只搭上去)。at 开始,until 收
+ */
 export function lookAround(f: number, o: { at: number; until: number; beat?: number; side?: Dir }): Act | null {
   const { at, until, beat = 18, side = 1 } = o;
   if (f < at - 5 || f > until + 10) return null;
   const on = sm(u(f, at, 6)) * (1 - sm(u(f, until, 8)));
-  const hand = f < until ? overshoot(f, at + 1, 9, 0.08) : 1 - sm(u(f, until, 7));
   const n = Math.max(0, Math.floor((f - at) / beat));
   const t = (f - at - n * beat) / beat;
   const to = side * (n % 2 === 0 ? 1 : -1);
@@ -464,11 +455,20 @@ export function lookAround(f: number, o: { at: number; until: number; beat?: num
   // 换边:三成时间甩过去(冲过头一点),剩下的停住看
   const go = t < 0.3 ? sm(t / 0.3) * 1.1 : 1 + 0.1 * Math.exp(-9 * (t - 0.3)) * Math.cos(14 * (t - 0.3));
   const v = lerp(from, to, f < at ? 0 : go) * on;
+  // 手比脸晚一点到:脸转过三成才开始抬,转到头时搭稳
+  const visor = (d: Dir): FrontHand => {
+    const k = sm(clamp01((d * v - 0.3) / 0.6));
+    // 前臂贴着身子外沿竖上去(不压住近的那只眼睛),手掌从手腕往里横搭在眼睛上方
+    return { to: [d * 47, -64], k: k * (1 + 0.6 * Math.max(0, d * v - 1)), hand: [26, 8], off: [-d * 14, 0] };
+  };
+  const tip = poses(f, [[at - 5, 0], [at - 1, -0.5], [at + 5, 1.15], [at + 10, 1], [until, 1], [until + 4, -0.2], [until + 10, 0]]);
   return {
-    ...front(side, [side * 36, -63], hand, { hand: [38, 9], off: [-side * 14, 0] }),
-    squash: poses(f, [[at - 5, 1], [at - 1, 0.92], [at + 5, 1.11], [at + 10, 1.07], [until, 1.07], [until + 4, 0.97], [until + 10, 1]]) * (1 - 0.035 * (1 - Math.abs(v)) * on) + 0.01 * Math.sin(f * 0.9) * on,
-    lean: 4 * v,
-    dx: 9 * v,
-    look: [4 * v, 0],
+    frontR: visor(1),
+    frontL: visor(-1),
+    turn: 0.9 * Math.max(-1, Math.min(1, v)),
+    legLen: 1 + (tip > 0 ? 0.4 : 0.3) * tip,
+    squash: (1 + 0.04 * tip) * (1 - 0.04 * (1 - Math.abs(v)) * on) + 0.008 * Math.sin(f * 0.9) * on,
+    lean: 5 * v,
+    dx: 8 * v,
   };
 }

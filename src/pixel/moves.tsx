@@ -3,7 +3,9 @@
  *   蹑手蹑脚 tiptoe · 倒退着走 backpedal · 滑步急停 skid · 翻跟头 somersault · 连跳 hopChain · 匍匐 crawl
  *   踩滑 slip · 原地转圈 spin · 冲刺 sprint · 飞扑 dive · 撞墙 wallBounce · 飘落 floatDown · 爬上去 climb
  *   来回踱步 pace · 跨过去 leapOver
- *   配件:Smoke 脚下冒烟 · KeTrail 残影 · Bang 撞击星 · groundFix 歪倒时贴地
+ *   配件:Smoke 脚下冒烟 · KeTrail 残影 · Bang 撞击星 · Brolly 小伞 · groundFix 歪倒时贴地
+ *   12-25 返修:用上本体的侧脸(turn)、腿长(legLen)、单腿抬 / 摆(legLift / legSwing)、伸到身前的手(frontL / frontR)、歪身脚钉地(leanFeet)。
+ *   有方向的动作都把脸侧向前进方向;两只手都要看见的那几拍(举手、乱划)侧脸只转到 0.5。
  * 约定:
  *   x / y 是画面坐标(脚底);dx / dy 是他自己的单位(keAct 会乘上他的大小 s)。
  *   往左走的动作自己会转身(flip),这时 lean / look 都按「他自己的前后」写:正 = 往前。
@@ -12,7 +14,7 @@
 import React from 'react';
 import { rand } from '../critter/critterCore';
 import { type Act, type KeProps, arcPoint, clamp01, expoOut, lerp, quadIn, settle, sineIO } from './act';
-import { Bits, KeMark, PixelKe } from './PixelKe';
+import { Bits, type FrontHand, KeMark, PixelKe } from './PixelKe';
 
 type Vec = [number, number];
 const u = (f: number, a: number, d: number) => clamp01((f - a) / Math.max(1e-6, d));
@@ -40,65 +42,93 @@ export const groundFix = (lean: number, squash = 1) => {
 const onGround = (a: Act, extra = 0): Act => ({ ...a, dy: (a.dy ?? 0) + groundFix((a.lean ?? 0) + extra, a.squash ?? 1) });
 
 // ───────── 1 蹑手蹑脚 ─────────
-export type TiptoeOpt = { at: number; from: Vec; to: Vec; steps?: number; beat?: number };
-export const tiptoeEnd = (o: TiptoeOpt) => o.at + (o.steps ?? 5) * (o.beat ?? 12);
-/** 蹑手蹑脚:at 帧起从 from 挪到 to,共 steps 小步、每步 beat 帧(迈一下、屏住)。踮着脚、手半举,迈完回头瞄一眼 */
+export type TiptoeOpt = { at: number; from: Vec; to: Vec; steps?: number; beat?: number; glance?: number };
+export const tiptoeEnd = (o: TiptoeOpt) => o.at + (o.steps ?? 5) * (o.beat ?? 12) + (o.glance ?? 14);
+/**
+ * 蹑手蹑脚:at 帧起从 from 挪到 to,共 steps 小步、每步 beat 帧。
+ * 先一缩 → 踮起脚尖(腿真的变长)、脸侧向前进方向 → 每步一只脚高高抬起、慢慢落下,身子跟着挪过去 →
+ * 走到一半僵住回头看一眼(glance 帧,0 = 不回头)→ 走完脚跟落回、脸转回来。
+ */
 export function tiptoe(f: number, o: TiptoeOpt): Act {
-  const { at, from, to, steps = 5, beat = 12 } = o;
+  const { at, from, to, steps = 5, beat = 12, glance = 14 } = o;
   const flip = dirOf(from, to) < 0;
   const end = tiptoeEnd(o);
   if (f < at - 8) return { x: from[0], y: from[1], flip };
-  let n = 0; // 走到第几步(带小数):每拍前 45% 迈出去,后面屏住不动
-  for (let i = 0; i < steps; i++) n += smooth(u(f, at + i * beat, beat * 0.45));
-  const p = n / steps;
+  if (f > end + 12) return { x: to[0], y: to[1], flip };
+  const gAt = at + Math.ceil(steps / 2) * beat; // 迈完这一步,僵住回头
+  const tau = f < gAt ? f : f < gAt + glance ? gAt : f - glance; // 把回头那几帧抠掉的钟(步子按它走)
+  const gk = glance > 0 ? smooth(u(f, gAt, 4)) * (1 - smooth(u(f, gAt + glance - 4, 4))) : 0;
   const pre = f < at ? Math.sin(Math.PI * u(f, at - 8, 6)) : 0; // 预备:先往下一缩
-  const up = smooth(u(f, at - 5, 5)) * (1 - smooth(u(f, end, 8))); // 踮起来
-  const going = f >= at && f < end;
-  const w = going ? (f - at) % beat : 0;
-  const landed = going && w >= beat * 0.45;
-  const sink = landed ? Math.exp(-0.6 * (w - beat * 0.45)) : 0; // 落脚轻轻一沉
-  return onGround({
-    x: lerp(from[0], to[0], p),
-    y: lerp(from[1], to[1], p),
+  const up = smooth(u(f, at - 4, 5)) * (1 - smooth(u(f, end, 8))); // 踮起来
+  let n = 0; // 走到第几步(带小数):脚抬起来以后身子才挪
+  for (let k = 0; k < steps; k++) n += smooth(u(tau, at + (k + 0.2) * beat, beat * 0.6));
+  const i = Math.max(0, Math.min(steps - 1, Math.floor((tau - at) / beat)));
+  const w = clamp01((tau - at - i * beat) / beat);
+  const air = smooth(u(w, 0, 0.2)) * (1 - smooth(u(w, 0.3, 0.55))); // 抬得快、落得慢
+  const sink = tau > at && w > 0.85 ? Math.exp(-0.5 * (w - 0.85) * beat) : 0; // 落脚轻轻一沉
+  const S = 3.5; // 脚往前探 / 留在身后多少
+  const MID = [-2.5, 2.5]; // 两对脚各偏一点,前后错开时不会叠成一条腿
+  const stepping = i % 2; // 这一步迈哪一对:0 = 外左 + 内右,1 = 内左 + 外右
+  const sw = (pair: number) => {
+    const rest = -MID[pair] / S; // 还没迈过步:脚在原位
+    const v = pair === stepping ? lerp(i === 0 ? rest : -1, 1, smooth(u(w, 0.05, 0.5))) : lerp(i === 0 ? rest : 1, -1, smooth(u(w, 0.2, 0.6))); // 撑地的那对:身子挪过去,脚留在原地
+    return MID[pair] + S * v;
+  };
+  const wob = 10 * (air - 0.4) * (stepping ? 1 : -1);
+  return {
+    x: lerp(from[0], to[0], n / steps),
+    y: lerp(from[1], to[1], n / steps),
     flip,
-    pose: going && !landed ? 'walk' : 'stand',
-    phase: going && !landed ? Math.PI * n : f * 0.3,
-    squash: (1 - 0.12 * pre) * (1 + 0.1 * up) * (1 - 0.06 * sink),
-    lean: 6 * up - 3 * sink,
-    aL: 12 + 58 * up + 8 * sink,
-    aR: 12 + 58 * up - 8 * sink,
-    look: up > 0.3 ? (landed && w > beat * 0.6 ? [-4, 0] : [4, 0]) : undefined,
-    face: up > 0.3 ? { brows: 'worry' } : undefined,
-  });
+    pose: 'stand',
+    legLen: (1 - 0.3 * pre) * (1 + up * (0.45 + 0.07 * air - 0.08 * sink - 0.1 * gk)),
+    legLift: [0, 1, 2, 3].map((j) => (j % 2 === stepping ? air * (j >= 2 ? 14 : 8) * up : 0)),
+    legSwing: [0, 1, 2, 3].map((j) => sw(j % 2) * up),
+    squash: 1 - 0.06 * pre - 0.04 * gk,
+    lean: up * (3 - 5 * gk),
+    leanFeet: true,
+    turn: up * lerp(0.75, -0.85, gk),
+    aL: 12 + up * (50 + wob),
+    aR: 12 + up * (50 - wob),
+    look: [up * lerp(3, -4, gk), 0],
+    face: up > 0.3 ? { eyes: gk > 0.5 ? 'wide' : undefined, brows: 'worry' } : undefined,
+  };
 }
 
 // ───────── 2 倒退着走 ─────────
 export type BackpedalOpt = { at: number; until: number; from: Vec; to: Vec; stride?: number };
-/** 倒退着走:at → until 从 from 退到 to,脸一直朝着原来的方向。身子先往后一仰再动脚,手挡在身前,停下时多仰一下再回正 */
+/**
+ * 倒退着走:at → until 从 from 退到 to,脸一直侧向退的反方向(盯着吓到他的东西)。
+ * 先吓得一蹦、身子往后一仰 → 一只手掌挡在身前,脚一步一步往后倒(起步快、越退越慢)→ 停下时多仰一下再回正、脸转回来。
+ */
 export function backpedal(f: number, o: BackpedalOpt): Act {
   const { at, until, from, to, stride = 16 } = o;
   const flip = dirOf(from, to) > 0; // 脸朝退的反方向
-  if (f < at - 5) return { x: from[0], y: from[1], flip };
+  if (f < at - 6) return { x: from[0], y: from[1], flip };
   const t = u(f, at, until - at);
-  const p = sineIO(t);
-  const v = f >= at && f < until ? Math.sin(Math.PI * t) : 0;
-  const k = smooth(u(f, at - 5, 6)) * (1 - smooth(u(f, until + 2, 12))); // 往后仰、抬手
+  const [p, v] = f < until ? trap(t, 0.12, 0.5) : [1, 0];
+  const k = smooth(u(f, at - 6, 5)) * (1 - smooth(u(f, until + 4, 12))); // 往后仰、抬手、侧脸
+  const jolt = Math.sin(Math.PI * u(f, at - 6, 7)); // 吓一蹦
   const w = f - until;
   const stop = w >= 0 ? Math.exp(-0.2 * w) * Math.sin(0.5 * w) : 0; // 停下:身子还在往后冲
   const d = Math.hypot(to[0] - from[0], to[1] - from[1]) * p;
-  return onGround({
+  return {
     x: lerp(from[0], to[0], p),
     y: lerp(from[1], to[1], p),
     flip,
+    dy: -7 * jolt,
     pose: v > 0 ? 'walk' : 'stand',
     phase: v > 0 ? -(d / stride) * Math.PI : f * 0.3,
-    lean: -8 * k - 4 * v - 6 * stop,
-    squash: 1 - 0.04 * k,
-    aL: 12 + (64 + 8 * Math.sin(f * 0.9)) * k,
-    aR: 12 + (72 - 8 * Math.sin(f * 0.9)) * k,
-    look: [4 * k, 0],
+    lean: -4 * k - 2 * v - 5 * stop,
+    leanFeet: true,
+    squash: 1 + 0.07 * jolt - 0.04 * k,
+    turn: 0.85 * k,
+    aL: 12,
+    aR: 12,
+    frontR: { to: [66, -54 + 2 * Math.sin(f * 0.9)], k, hand: [9, 22] },
+    look: [3 * k, 0],
     face: k > 0.4 ? { eyes: 'wide', brows: 'worry' } : undefined,
-  });
+    lift: 7 * jolt,
+  };
 }
 
 // ───────── 3 滑步急停 ─────────
@@ -128,7 +158,7 @@ export function skid(f: number, o: SkidOpt): Act {
   const x = skidX(f, o);
   if (f < at) return { x, y: from[1], flip };
   if (f < brakeAt) {
-    return { x, y: from[1], flip, pose: 'run', phase: (Math.abs(x - from[0]) / 34) * Math.PI, lean: 4 * u(f, at, 5), look: [4, 0], face: { brows: 'firm' } };
+    return { x, y: from[1], flip, pose: 'run', phase: (Math.abs(x - from[0]) / 34) * Math.PI, lean: 4 * u(f, at, 5), turn: 0.8 * u(f, at, 3), look: [4, 0], face: { brows: 'firm' } };
   }
   const w = f - stop;
   if (w > 40) return { x, y: to[1], flip };
@@ -140,6 +170,7 @@ export function skid(f: number, o: SkidOpt): Act {
       y: to[1],
       flip,
       lean: -24 * k,
+      turn: 0.5, // 侧脸收到一半:两只乱划的手都看得见
       squash: 1 - 0.18 * k,
       aL: 12 + 100 * u(f, brakeAt, 3) + 22 * Math.sin(f * 1.9) * speed,
       aR: 12 + 100 * u(f, brakeAt, 3) - 22 * Math.sin(f * 1.9) * speed,
@@ -149,7 +180,7 @@ export function skid(f: number, o: SkidOpt): Act {
   }
   // 停住:惯性把身子往前一栽,再晃回来
   const arm = 12 + 100 * (1 - smooth(u(f, stop + 4, 12)));
-  return onGround({ x, y: to[1], flip, lean: -8.4 * Math.exp(-0.5 * w) + 11 * Math.exp(-0.16 * w) * Math.sin(0.5 * w), squash: 1 - 0.063 * Math.exp(-0.3 * w), aL: arm, aR: arm, face: w < 10 ? { eyes: 'wide' } : undefined });
+  return onGround({ x, y: to[1], flip, lean: -8.4 * Math.exp(-0.5 * w) + 11 * Math.exp(-0.16 * w) * Math.sin(0.5 * w), squash: 1 - 0.063 * Math.exp(-0.3 * w), turn: 0.5 * (1 - smooth(u(w, 8, 14))), aL: arm, aR: arm, face: w < 10 ? { eyes: 'wide' } : undefined });
 }
 
 // ───────── 4 翻跟头 ─────────
@@ -164,7 +195,7 @@ export function somersault(f: number, o: SomersaultOpt): Act {
   if (f < at - crouch) return { x: from[0], y: from[1], flip };
   if (f < at) {
     const c = Math.sin(u(f, at - crouch, crouch) * Math.PI * 0.5);
-    return onGround({ x: from[0], y: from[1], flip, squash: 1 - 0.26 * c, lean: -7 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [3, -2 * c], face: { brows: 'firm' } });
+    return onGround({ x: from[0], y: from[1], flip, squash: 1 - 0.26 * c, lean: -7 * c, turn: 0.5 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [3, -2 * c], face: { brows: 'firm' } });
   }
   const land = at + air;
   if (f < land) {
@@ -178,6 +209,7 @@ export function somersault(f: number, o: SomersaultOpt): Act {
       flip,
       pose: 'jump',
       lean: 360 * turns * smooth(u(v, 0.06, 0.84)),
+      turn: 0.5,
       squash: 1 + open - 0.14 * tuck,
       aL: 12 + 140 * (1 - tuck),
       aR: 12 + 140 * (1 - tuck),
@@ -188,7 +220,7 @@ export function somersault(f: number, o: SomersaultOpt): Act {
   const w = (f - land) / 30;
   if (w > 1.2) return { x: to[0], y: to[1], flip };
   const arm = lerp(150, 12, smooth(u(f, land + 12, 9)));
-  return onGround({ x: to[0], y: to[1], flip, squash: 1 - 0.3 * Math.exp(-7 * w) * Math.cos(15 * w), lean: 6 * settle(w, 1, 11, 6), aL: arm, aR: arm, face: { eyes: w > 0.12 && w < 0.7 ? 'happy' : undefined } });
+  return onGround({ x: to[0], y: to[1], flip, squash: 1 - 0.3 * Math.exp(-7 * w) * Math.cos(15 * w), lean: 6 * settle(w, 1, 11, 6), turn: 0.5 * (1 - smooth(u(w, 0.2, 0.4))), aL: arm, aR: arm, face: { eyes: w > 0.12 && w < 0.7 ? 'happy' : undefined } });
 }
 
 // ───────── 5 连跳 ─────────
@@ -205,7 +237,7 @@ export function hopChain(f: number, o: HopChainOpt): Act {
   if (f < at) {
     const c = Math.sin(u(f, at - 6, 6) * Math.PI * 0.5);
     const dir = Math.sign(pts[1][0] - first[0]);
-    return { x: first[0], y: first[1], squash: 1 - 0.22 * c, lean: -dir * 5 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [dir * 2, -2 * c] };
+    return { x: first[0], y: first[1], squash: 1 - 0.22 * c, lean: -dir * 5 * c, turn: dir * 0.5 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [dir * 2, -2 * c] };
   }
   const T = air + rest;
   const i = Math.min(n - 1, Math.floor((f - at) / T));
@@ -223,6 +255,7 @@ export function hopChain(f: number, o: HopChainOpt): Act {
       pose: 'jump',
       squash: 1 + 0.16 * Math.abs(1 - 2 * v),
       lean: dir * 8 * Math.sin(Math.PI * v),
+      turn: dir * 0.5,
       aL: 12 + 130 * Math.sin(Math.PI * Math.min(1, v * 1.4)),
       aR: 12 + 130 * Math.sin(Math.PI * Math.min(1, v * 1.4)),
       look: [dir * 3, v < 0.5 ? -3 : 3],
@@ -232,44 +265,68 @@ export function hopChain(f: number, o: HopChainOpt): Act {
   if (i < n - 1) {
     // 落在中间一级:压下去马上蹬起来,不停
     const c = Math.sin(Math.PI * ((w - air + 0.5) / rest));
-    return { x: b[0], y: b[1], squash: 1 - 0.26 * c, lean: -Math.sign(pts[i + 2][0] - b[0]) * 3 * c, aL: 12, aR: 12, look: [Math.sign(pts[i + 2][0] - b[0]) * 3, -2] };
+    return { x: b[0], y: b[1], squash: 1 - 0.26 * c, lean: -Math.sign(pts[i + 2][0] - b[0]) * 3 * c, turn: Math.sign(pts[i + 2][0] - b[0]) * 0.5, aL: 12, aR: 12, look: [Math.sign(pts[i + 2][0] - b[0]) * 3, -2] };
   }
   const s = (w - air) / 30;
   if (s > 0.9) return { x: last[0], y: last[1] };
-  return { x: last[0], y: last[1], squash: 1 - 0.28 * Math.exp(-7 * s) * Math.cos(16 * s), lean: -dir * 4 * settle(s, 1, 12, 7) };
+  return { x: last[0], y: last[1], squash: 1 - 0.28 * Math.exp(-7 * s) * Math.cos(16 * s), lean: -dir * 4 * settle(s, 1, 12, 7), turn: dir * 0.5 * (1 - smooth(u(s, 0.2, 0.4))) };
 }
 
 // ───────── 6 匍匐 ─────────
-export type CrawlOpt = { at: number; until: number; from: Vec; to: Vec; beat?: number };
-/** 匍匐:at 帧趴下,贴着地从 from 爬到 to,until 帧撑起来。一下一下爬(beat 帧一下):一只手往前够、身子抻长,再一把拉过去 */
+export type CrawlOpt = { at: number; until: number; from: Vec; to: Vec; beat?: number; s?: number };
+/**
+ * 匍匐:at 帧趴下,贴着地从 from 爬到 to,until 帧撑起来。脸侧向前进方向,一下一下爬(beat 帧一下):
+ * 手抬起来往前够、按在地上 → 一把把身子拉过去(手钉在地上不滑),后腿同时往后一蹬(两条后腿轮流)→ 腿收回来,再够下一把。
+ * s = 他的大小(用来把手钉在地上,不给按 1 算)。
+ */
 export function crawl(f: number, o: CrawlOpt): Act {
-  const { at, until, from, to, beat = 10 } = o;
+  const { at, until, from, to, beat = 10, s = 1 } = o;
   const flip = dirOf(from, to) < 0;
   if (f < at - 4) return { x: from[0], y: from[1], flip };
   const start = at + 6;
   const pulls = Math.max(1, Math.floor((until - start) / beat));
+  const pullOf = (w: number) => 1 - (1 - u(w, 0.45, 0.5)) ** 2.2; // 拉:一把过去,越拉越慢
   let n = 0;
-  for (let i = 0; i < pulls; i++) n += 1 - (1 - u(f, start + i * beat + beat * 0.3, beat * 0.6)) ** 2.2;
+  for (let k = 0; k < pulls; k++) n += pullOf((f - start - k * beat) / beat);
   const p = n / pulls;
   const pre = f < at ? Math.sin(Math.PI * 0.5 * u(f, at - 4, 4)) : 0; // 预备:先往上一提
   const up = u(f, until, 9);
   const down = f < until ? quadIn(u(f, at, 5)) + 0.12 * Math.exp(-0.5 * Math.max(0, f - at - 5)) * (f >= at + 5 ? 1 : 0) : 1 - smooth(up) - 0.12 * Math.sin(Math.PI * up);
   const going = f >= start && f < start + pulls * beat;
-  const i = going ? Math.floor((f - start) / beat) : 0;
+  const i = going ? Math.floor((f - start) / beat) : f < start ? 0 : pulls;
   const w = going ? ((f - start) % beat) / beat : 0;
-  const reach = going ? Math.sin(Math.PI * u(w, 0, 0.5)) : 0; // 伸手够
-  const side = i % 2 === 0 ? 1 : -1;
+  const reach = going ? smooth(u(w, 0, 0.42)) : 0; // 手抬起来往前够
+  const pull = going ? pullOf(w) : 0;
+  const stretch = reach * (1 - pull); // 够出去时身子抻长,拉回来缩回去
+  const sq = (1 + 0.06 * pre) * (1 - 0.24 * down) * (1 - 0.08 * stretch);
+  // 手:在地上的位置按「他自己的单位、没压扁」算,再除掉趴下时横向撑开的倍数
+  const stepLocal = Math.min(36, Math.abs(to[0] - from[0]) / pulls / s);
+  const wide = (down > 0.5 ? 1.06 : 1) / Math.sqrt(sq);
+  const tall = (down > 0.5 ? 0.9 : 1) * sq;
+  const hx = (50 + stepLocal * (reach - pull)) / wide;
+  const hy = -(5 + 18 * Math.sin(Math.PI * reach) * (pull > 0 ? 0 : 1)) / tall;
+  // 腿:拉的时候往后蹬,下一把够的时候收回来;两条后腿轮流当主力
+  const kick = going ? (w < 0.45 ? (i > 0 ? 1 - reach : 0) : pull) : f < start ? 0 : 1 - smooth(u(f, start + pulls * beat, 4));
+  const main = (w < 0.45 ? i + 1 : i) % 2; // 这一下哪条后腿蹬得远
+  const kA = kick * (main === 0 ? 1 : 0.3);
+  const kB = kick * (main === 1 ? 1 : 0.3);
+  const flat = clamp01(down);
   return {
     x: lerp(from[0], to[0], p),
     y: lerp(from[1], to[1], p),
     flip,
     pose: down > 0.5 ? 'lie' : 'stand',
     phase: f * 0.3,
-    squash: (1 + 0.06 * pre) * (1 - 0.24 * down) * (1 - 0.1 * reach),
-    lean: side * 4 * reach * (going ? 1 : 0),
-    aL: 12 + (side < 0 ? 70 * reach : 0),
-    aR: 12 + (side > 0 ? 70 * reach : 0),
-    look: [4 * clamp01(down), 0],
+    squash: sq,
+    lean: (-3 * stretch + 2 * Math.sin(Math.PI * pull)) * flat,
+    leanFeet: true,
+    turn: 0.75 * flat,
+    legLen: lerp(1, 2, flat),
+    legSwing: [2 - 18 * kA, 2 - 18 * kB, 2 - 5 * kB, 2 - 5 * kA].map((v) => v * flat),
+    aL: 12,
+    aR: 12,
+    frontR: { to: [hx, hy], k: smooth(u(down, 0.45, 0.45)), hand: [16, 10] },
+    look: [3 * flat, 0],
     face: down > 0.5 ? { brows: 'firm' } : undefined,
   };
 }
@@ -375,7 +432,7 @@ export function sprint(f: number, o: SprintOpt): Act {
   if (f < at - wind) return { x: from[0], y: from[1], flip };
   if (f < at) {
     const k = smooth(u(f, at - wind, wind * 0.7));
-    return onGround({ x: from[0], y: from[1], flip, dx: -sgn * 12 * k, lean: -14 * k, squash: 1 - 0.2 * k, pose: 'walk', phase: f * 2.3, look: [4, 0], face: { brows: 'firm' } });
+    return onGround({ x: from[0], y: from[1], flip, dx: -sgn * 12 * k, lean: -14 * k, squash: 1 - 0.2 * k, turn: 0.8 * k, pose: 'walk', phase: f * 2.3, look: [4, 0], face: { brows: 'firm' } });
   }
   const end = at + dur;
   const [p, v] = trap(u(f, at, dur), 0.16, 0.2);
@@ -391,6 +448,7 @@ export function sprint(f: number, o: SprintOpt): Act {
       phase: ((Math.abs(to[0] - from[0]) * p) / 40) * Math.PI,
       lean: 7 * v - 22 * (1 - u(f, at, 2)),
       squash: 1 - 0.2 * v,
+      turn: 0.8,
       aL: 12,
       aR: 12,
       look: [5, 0],
@@ -399,7 +457,7 @@ export function sprint(f: number, o: SprintOpt): Act {
   }
   const w = f - end;
   if (w > 36) return { x: to[0], y: to[1], flip };
-  return onGround({ x: to[0], y: to[1], flip, lean: 12 * Math.exp(-0.18 * w) * Math.cos(0.45 * w), squash: 1 - 0.12 * Math.exp(-0.3 * w) * Math.cos(0.6 * w) });
+  return onGround({ x: to[0], y: to[1], flip, lean: 12 * Math.exp(-0.18 * w) * Math.cos(0.45 * w), squash: 1 - 0.12 * Math.exp(-0.3 * w) * Math.cos(0.6 * w), turn: 0.8 * (1 - smooth(u(w, 10, 14))) });
 }
 
 // ───────── 10 飞扑 ─────────
@@ -422,7 +480,7 @@ export function dive(f: number, o: DiveOpt): Act {
   const x = diveX(f, o);
   if (f < at) {
     const c = Math.sin(u(f, at - 6, 6) * Math.PI * 0.5);
-    return onGround({ x, y: from[1], flip, squash: 1 - 0.24 * c, lean: -10 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [4, -1], face: { brows: 'firm' } });
+    return onGround({ x, y: from[1], flip, squash: 1 - 0.24 * c, lean: -10 * c, turn: 0.5 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [4, -1], face: { brows: 'firm' } });
   }
   const land = at + air;
   if (f < land) {
@@ -435,6 +493,7 @@ export function dive(f: number, o: DiveOpt): Act {
       pose: 'jump',
       squash: 1 - 0.36 * smooth(v), // 越飞越扁平,横着抻开
       lean: 24 * Math.sin(Math.PI * Math.min(1, v * 1.3)) + 6 * v,
+      turn: 0.5,
       aL: 12 + 150 * expoOut(v * 1.6),
       aR: 12 + 150 * expoOut(v * 1.6),
       look: [5, 2 * v],
@@ -447,7 +506,7 @@ export function dive(f: number, o: DiveOpt): Act {
   const flat = 0.54 - 0.12 * Math.exp(-g / 2.5) * Math.cos(g * 1.1);
   const sq = lerp(flat, 1, smooth(up)) + 0.08 * Math.sin(Math.PI * up);
   const arm = lerp(lerp(160, 96, smooth(u(g, slide, 10))), 12, smooth(up));
-  return { x, y: to[1], flip, pose: up > 0.5 ? 'stand' : 'lie', squash: sq, lean: 6 * Math.exp(-0.3 * g), aL: arm, aR: arm, face: up > 0.6 ? undefined : { eyes: g < slide ? 'squeeze' : 'line' } };
+  return { x, y: to[1], flip, pose: up > 0.5 ? 'stand' : 'lie', squash: sq, lean: 6 * Math.exp(-0.3 * g), turn: 0.5 * (1 - smooth(up)), aL: arm, aR: arm, face: up > 0.6 ? undefined : { eyes: g < slide ? 'squeeze' : 'line' } };
 }
 
 // ───────── 11 撞墙 ─────────
@@ -460,7 +519,7 @@ export function wallBounce(f: number, o: WallBounceOpt): Act {
   if (f < at) return { x: from[0], y: from[1], flip };
   if (f < hit) {
     const p = u(f, at, hit - at) ** 1.7;
-    return { x: lerp(from[0], to[0], p), y: lerp(from[1], to[1], p), flip, pose: 'run', phase: ((Math.abs(to[0] - from[0]) * p) / 34) * Math.PI, lean: 5 * p, look: [4, 0], face: { eyes: 'happy' } };
+    return { x: lerp(from[0], to[0], p), y: lerp(from[1], to[1], p), flip, pose: 'run', phase: ((Math.abs(to[0] - from[0]) * p) / 34) * Math.PI, lean: 5 * p, turn: 0.8 * u(f, at, 3), look: [4, 0], face: { eyes: 'happy' } };
   }
   const stick = 3; // 贴在墙上的帧数
   const air = 9;
@@ -468,12 +527,12 @@ export function wallBounce(f: number, o: WallBounceOpt): Act {
   if (f < hit + stick) {
     const sq = 1 + 0.22 * (1 - (f - hit) / (stick + 1));
     // 压窄时贴墙那一侧不动
-    return { x: to[0], y: to[1], flip, dx: dir * 44 * (1 - 1 / Math.sqrt(sq)), squash: sq, lean: 5, aL: 150, aR: 150, face: { eyes: 'squeeze' } };
+    return { x: to[0], y: to[1], flip, dx: dir * 44 * (1 - 1 / Math.sqrt(sq)), squash: sq, lean: 5, turn: 0.5, aL: 150, aR: 150, face: { eyes: 'squeeze' } };
   }
   if (f < hit + stick + air) {
     const r = (f - hit - stick) / air;
     const lift = 20 * 4 * r * (1 - r);
-    return { x: lerp(to[0], end[0], 1 - (1 - r) ** 1.6), y: to[1] - lift, flip, pose: 'jump', lean: -20 * Math.sin(Math.PI * Math.min(1, r * 1.5) * 0.5) + 10 * r, squash: 1 - 0.06 * r, aL: 150 - 40 * r, aR: 150 - 40 * r, face: { eyes: 'x' }, lift };
+    return { x: lerp(to[0], end[0], 1 - (1 - r) ** 1.6), y: to[1] - lift, flip, pose: 'jump', lean: -20 * Math.sin(Math.PI * Math.min(1, r * 1.5) * 0.5) + 10 * r, squash: 1 - 0.06 * r, turn: 0.5 * (1 - r), aL: 150 - 40 * r, aR: 150 - 40 * r, face: { eyes: 'x' }, lift };
   }
   const w = f - hit - stick - air;
   if (w > 46) return { x: end[0], y: end[1], flip };
@@ -492,12 +551,26 @@ export function wallBounce(f: number, o: WallBounceOpt): Act {
 }
 
 // ───────── 12 飘落 ─────────
-export type FloatDownOpt = { at: number; from: Vec; to: Vec; dur: number; sway?: number; swings?: number };
+export type FloatDownOpt = { at: number; from: Vec; to: Vec; dur: number; sway?: number; swings?: number; prop?: 'umbrella' | 'none' };
 export const floatLand = (o: FloatDownOpt) => o.at + o.dur;
-/** 飘落:at 帧从 from(高处)松手,dur 帧飘到 to。左右荡 swings 个来回(幅度 sway,越荡越小),荡到两头慢、过中间快;张着手,脚尖先轻轻点地 */
+const BROLLY = ['......H......', '....AAAAA....', '..AAAAAAAAA..', '.AAAAAAAAAAA.', 'BBBBBBBBBBBBB', 'B..B..H..B..B', '......H......', '......H......', '......H......'];
+/** 像素小伞(飘落时举着):原点 = 握伞的手心,伞柄穿过手往上;k = 0..1 撑开几成 */
+export const Brolly: React.FC<{ k?: number; c?: number }> = ({ k = 1, c = 7.5 }) =>
+  k <= 0.02 ? null : (
+    <g transform={`scale(${0.25 + 0.75 * k} ${k})`}>
+      <Bits rows={BROLLY} c={c} fills={{ A: '#6fb1ff', B: '#3f7fd6', H: '#e8ecf8' }} cy={c} />
+    </g>
+  );
+/**
+ * 飘落:at 帧从 from(高处)松手,dur 帧飘到 to。一只手举着小伞(prop: 'none' = 不带伞),人吊在伞下左右荡 swings 个来回
+ * (幅度 sway,越荡越小),荡到两头慢、过中间快;另一只手张着找平衡,腿垂着、比身子晚一拍跟着晃,脸朝飘过去的方向;
+ * 脚尖先点地、腿一弯缓冲,站稳了才收伞放手。
+ */
 export function floatDown(f: number, o: FloatDownOpt): Act {
-  const { at, from, to, dur, sway = 50, swings = 2 } = o;
+  const { at, from, to, dur, sway = 50, swings = 2, prop = 'umbrella' } = o;
   const land = at + dur;
+  const brolly = (k: number) => (prop === 'umbrella' ? <Brolly k={k} /> : undefined);
+  const HI = prop === 'umbrella' ? 165 : 104; // 举伞的那只手
   if (f < land) {
     const t = u(f, at, dur);
     const ph = 2 * Math.PI * swings * t;
@@ -505,64 +578,124 @@ export function floatDown(f: number, o: FloatDownOpt): Act {
     // 往下:荡到两头几乎停住,过中间掉得快;快到地面时再慢下来
     const fall = 1 - (1 - clamp01(t + (0.55 * Math.sin(2 * ph)) / (4 * Math.PI * swings))) ** 1.35;
     const y = lerp(from[1], to[1], fall);
+    const lag = 8 * amp * Math.sin(ph - 1.1); // 腿比身子晚一拍
+    const paddle = (j: number) => 1.6 * Math.sin(f * 0.45 + j * 1.7); // 悬空的脚自己还在小幅蹬
     return {
       x: lerp(from[0], to[0], t) + sway * amp * Math.sin(ph),
       y,
-      pose: 'jump',
-      lean: -15 * amp * Math.sin(ph), // 像吊在伞下:人在哪边,头就歪向中间
+      pose: 'stand',
+      phase: 0,
+      lean: -13 * amp * Math.sin(ph), // 吊在伞下:人荡到哪边,头就歪向中间
       squash: 1.03,
-      aL: 104 + 26 * amp * Math.sin(ph - 0.7), // 手比身子晚一拍
-      aR: 104 - 26 * amp * Math.sin(ph - 0.7),
+      legLen: 1.22,
+      legSwing: [1.15, 0.9, 0.9, 1.15].map((m, j) => -lag * m + paddle(j)),
+      legLift: [0, 1, 2, 3].map((j) => 1.5 + 1.5 * Math.sin(f * 0.45 + j * 1.7 + 1)),
+      turn: 0.42 * Math.sqrt(amp) * Math.cos(ph),
+      aL: 96 + 26 * amp * Math.sin(ph - 0.7), // 空着的手比身子晚一拍
+      aR: HI,
+      holdR: brolly(1),
       look: [0, 3],
       face: { eyes: 'happy', blush: 0.5 },
       lift: to[1] - y,
     };
   }
   const w = f - land;
-  if (w > 30) return { x: to[0], y: to[1] };
-  const arm = lerp(104, 12, smooth(u(w, 3, 16))); // 手最后才放下
-  return { x: to[0], y: to[1], squash: 1 - 0.09 * Math.exp(-0.28 * w) * Math.cos(0.5 * w), aL: arm, aR: arm, face: w < 16 ? { eyes: 'happy', blush: 0.5 } : undefined };
+  if (w > 32) return { x: to[0], y: to[1] };
+  return {
+    x: to[0],
+    y: to[1],
+    legLen: 1 + 0.22 * Math.exp(-0.3 * w) * Math.cos(0.55 * w), // 脚尖先点地,腿一弯再站直
+    squash: 1.03 - 0.03 * u(w, 0, 4) - 0.1 * Math.exp(-0.2 * w) * Math.sin(0.6 * w),
+    aL: lerp(96, 12, smooth(u(w, 4, 14))),
+    aR: lerp(HI, 12, smooth(u(w, 14, 12))), // 举伞的手最后才放下
+    holdR: brolly(1 - smooth(u(w, 8, 7))),
+    face: w < 18 ? { eyes: 'happy', blush: 0.5 } : undefined,
+  };
 }
 
 // ───────── 13 爬上去 ─────────
-export type ClimbOpt = { at: number; from: Vec; to: Vec };
-/** 翻上台面、脚落稳的帧 */
-export const climbTop = (o: ClimbOpt) => o.at + 38;
+export type ClimbOpt = { at: number; from: Vec; to: Vec; s?: number };
+/** 上了台面、站直的帧 */
+export const climbTop = (o: ClimbOpt) => o.at + 40;
 /**
- * 爬上去:from = 贴着台子侧面站的位置,to = 台面上站的位置(台面要比他举起手高)。
- * at 帧起跳 → 双手扒住台沿吊着晃 → 往下一沉、使劲撑到胸口过沿 → 身子一歪翻上去 → 落稳。前后约 at − 5 到 at + 54
+ * 爬上去:from = 贴着台子侧面站的位置(身子侧边正好挨着台子),to = 台面上站的位置(台面要比他举起手高)。
+ * 脸侧向台子。at 帧起跳 → 一只手扒住台沿吊着、腿垂着荡 → 往下一沉、使劲拉到身子过台沿,靠台子那条腿先踩上台角 →
+ * 身子往前一趴挪上台面 → 站直。扒台沿的手全程钉在台沿同一个点上。前后约 at − 5 到 at + 60。
+ * s = 他的大小(挪上台面那几帧用来钉手,不给按 1 算)。
  */
 export function climb(f: number, o: ClimbOpt): Act {
   const { at, from, to } = o;
   const dir = dirOf(from, to);
-  const HANG = 90; // 吊着时脚离台面多低(他自己的单位)
-  const PUSH = 30; // 撑起来后
+  const s = o.s ?? 1;
+  const HANG = 66; // 吊着时脚比台面低多少(他自己的单位)
+  const CHEST = 14; // 拉上去以后:身子底边刚过台面
+  const TILT = 9; // 上台面时身子往后仰几度
   const wall = from[1] - to[1];
+  const T = 0.85 * dir; // 脸侧向台子
+  /** 四条腿的数按「靠台子那条排最后」写,台子在左边就倒过来 */
+  const L = (v: number[]) => (dir > 0 ? v : [v[3], v[2], v[1], v[0]]);
+  /** 扒在台沿上的那只手:台沿上的同一个点,身子怎么动它都不动(dy = 脚比台面低多少,dx = 身子往台子那边挪了多少) */
+  const grip = (dy: number, k: number, dx = 0, up = 0, lean = 0): Act => {
+    // 身子歪了(绕身子中心转 lean 度)手也会跟着转,这里先反着转回去,手才留在台沿上
+    const a = (-lean * Math.PI) / 180;
+    const tx = dir * (58 - dx);
+    const ty = -dy - 8 - up + 44;
+    const h: FrontHand = { to: [tx * Math.cos(a) - ty * Math.sin(a), tx * Math.sin(a) + ty * Math.cos(a) - 44], k };
+    return dir > 0 ? { frontR: h } : { frontL: h };
+  };
   if (f < at - 5) return { x: from[0], y: from[1] };
   if (f < at) {
+    // 预备:仰头看台沿,腿一弯
     const c = Math.sin(u(f, at - 5, 5) * Math.PI * 0.5);
-    return { x: from[0], y: from[1], squash: 1 - 0.24 * c, aL: 12 - 12 * c, aR: 12 - 12 * c, look: [dir * 2, -4] };
+    return { x: from[0], y: from[1], legLen: 1 - 0.5 * c, squash: 1 - 0.1 * c, turn: T * c, aL: 12, aR: 12, look: [dir * 2, -4 * c] };
   }
   if (f < at + 6) {
+    // 起跳:越往上越慢,到顶手正好搭上台沿
     const t = (f - at) / 6;
-    const e = Math.sin((Math.PI / 2) * t); // 越往上越慢,到顶正好抓住
-    return { x: from[0], y: lerp(from[1], to[1], e), dy: HANG * e, pose: 'jump', squash: 1 + 0.16 * (1 - t), aL: 12 + 153 * u(t, 0, 0.5), aR: 12 + 153 * u(t, 0, 0.5), look: [dir * 2, -4], lift: Math.max(0, wall * e - HANG * e) };
-  }
-  if (f < at + 28) {
-    const g = f - at - 6;
-    const dip = 6 * Math.sin(Math.PI * u(f, at + 14, 4)); // 发力前往下一沉
-    const e = smooth(u(f, at + 18, 10));
-    const dy = lerp(HANG, PUSH, e) + dip;
-    const strain = Math.sin(Math.PI * e);
+    const e = Math.sin((Math.PI / 2) * t);
     return {
-      x: from[0] + (rand(Math.floor(f / 2) * 1.7) - 0.5) * 2 * strain,
+      x: from[0],
+      y: lerp(from[1], to[1], e),
+      dy: HANG * e,
+      pose: 'stand',
+      phase: 0,
+      squash: 1 + 0.16 * (1 - t) ** 2,
+      legLen: lerp(0.5, 1.15, smooth(u(t, 0, 0.5))),
+      turn: T,
+      aL: 12,
+      aR: 12,
+      ...grip(HANG, smooth(u(t, 0.1, 0.8)), 0, 16 * (1 - e)),
+      look: [dir * 2, -4],
+      lift: Math.max(0, wall * e - HANG * e),
+    };
+  }
+  if (f < at + 27) {
+    // 吊住晃两下 → 往下一沉 → 使劲拉到身子过台沿,靠台子那条腿抬起来踩上台角
+    const g = f - at - 6;
+    const sag = 4 * (1 - Math.exp(-0.5 * g));
+    const dip = 5 * Math.sin(Math.PI * u(f, at + 12, 5)); // 发力前往下一沉
+    const e = smooth(u(f, at + 16, 9));
+    const hook = smooth(u(f, at + 21, 5));
+    const tilt = TILT * hook; // 腿踩上台角时身子往后一仰(前胸先上,屁股还挂在外面)
+    const dy = lerp(HANG + sag, CHEST, e) + dip * (1 - e) + 44 * Math.sin((tilt * Math.PI) / 180);
+    const strain = Math.sin(Math.PI * e);
+    const shake = (rand(Math.floor(f / 2) * 1.7) - 0.5) * 2 * strain;
+    const sw = 8 * Math.exp(-0.18 * g) * Math.sin(0.8 * g) * (1 - e); // 腿垂着荡
+    return {
+      x: from[0],
       y: to[1],
+      dx: dir * shake,
       dy,
-      pose: 'jump',
-      lean: -dir * 6 * Math.exp(-0.22 * g) * Math.cos(0.6 * g), // 刚抓住时吊着晃两下
-      squash: 1.06 - 0.1 * e,
-      aL: lerp(165, 24, e),
-      aR: lerp(165, 24, e),
+      lean: -dir * tilt,
+      pose: 'stand',
+      phase: 0,
+      legLen: lerp(1.15, 1, e),
+      legSwing: L([sw * 1.2, sw, sw * 0.9, sw * 0.8 * (1 - hook) + 12 * hook]).map((v) => v * dir),
+      legLift: L([0, 0, 0, CHEST * hook]),
+      turn: T,
+      aL: 12,
+      aR: 12,
+      ...grip(dy, 1, shake, 0, -dir * tilt),
       look: [dir * 2, -4 * (1 - e)],
       face: { eyes: strain > 0.3 ? 'squeeze' : undefined, brows: 'firm' },
       lift: Math.max(0, wall - dy),
@@ -570,43 +703,97 @@ export function climb(f: number, o: ClimbOpt): Act {
   }
   const top = climbTop(o);
   if (f < top) {
-    const r = (f - at - 28) / 10;
-    const dy = lerp(PUSH, 0, smooth(r)) - 14 * Math.sin(Math.PI * r);
-    return { x: lerp(from[0], to[0], smooth(r)), y: to[1], dy, pose: 'jump', lean: dir * 30 * Math.sin(Math.PI * r), squash: 1 - 0.1 * Math.sin(Math.PI * r), aL: 24 + 60 * Math.sin(Math.PI * r), aR: 24 + 60 * Math.sin(Math.PI * r), look: [dir * 3, 2], lift: r < 0.4 ? Math.max(0, wall - dy) : Math.max(0, -dy) };
+    // 撑上去:前胸先上、肚皮贴着台面蹭过去,屁股跟着放平(腿都收着,不刮台角)→ 脚踩在台面上站起来,脸转回来
+    const r = (f - at - 27) / (top - at - 27);
+    const rise = smooth(u(r, 0.55, 0.45));
+    const tilt = TILT * (1 - smooth(u(r, 0.1, 0.45)));
+    const dy = CHEST * (1 - rise) + 44 * Math.sin((tilt * Math.PI) / 180);
+    const x = lerp(from[0], to[0], smooth(r));
+    const moved = Math.abs(x - from[0]) / s;
+    const tuck = smooth(u(r, 0, 0.2));
+    const foot = Math.max(0, dy); // 脚抬到正好踩在台面上
+    const push = Math.sin(Math.PI * u(r, 0.3, 0.7));
+    return {
+      x,
+      y: to[1],
+      dy,
+      pose: 'stand',
+      phase: 0,
+      lean: -dir * tilt,
+      squash: 1 - 0.06 * Math.sin(Math.PI * r),
+      legLift: L([foot * tuck, foot * tuck, foot * tuck, foot]),
+      legSwing: L([0, 0, 0, 12 * (1 - smooth(u(r, 0, 0.3)))]).map((v) => v * dir),
+      turn: T * (1 - smooth(u(r, 0.5, 0.5))),
+      aL: 12 + 40 * push,
+      aR: 12 + 40 * push,
+      ...grip(dy, 1 - smooth(u(r, 0.05, 0.25)), moved, 0, -dir * tilt),
+      look: [dir * 3, 2],
+      face: { brows: 'firm' },
+      lift: r < 0.3 ? Math.max(0, wall - dy) : 0,
+    };
   }
   const w = f - top;
   if (w > 30) return { x: to[0], y: to[1] };
-  return onGround({ x: to[0], y: to[1], squash: 1 - 0.18 * Math.exp(-0.3 * w) * Math.cos(0.7 * w), lean: dir * 4 * Math.exp(-0.25 * w) * Math.cos(0.5 * w), aL: lerp(24, 12, u(w, 0, 6)), aR: lerp(24, 12, u(w, 0, 6)), face: w > 6 && w < 26 ? { eyes: 'happy' } : undefined });
+  // 站直:冲过头一点再回落
+  return { x: to[0], y: to[1], squash: 1 + 0.09 * Math.exp(-0.25 * w) * Math.sin(0.7 * w), lean: dir * 3 * Math.exp(-0.25 * w) * Math.sin(0.5 * w), leanFeet: true, face: w > 5 && w < 26 ? { eyes: 'happy' } : undefined };
 }
 
 // ───────── 14 来回踱步 ─────────
 export type PaceOpt = { at: number; a: Vec; b: Vec; laps?: number; leg?: number; pause?: number; stride?: number; mark?: boolean };
 export const paceEnd = (o: PaceOpt) => o.at + (o.laps ?? 2) * (o.leg ?? 40) + ((o.laps ?? 2) - 1) * (o.pause ?? 14);
-/** 来回踱步:at 帧起在 a、b 之间走 laps 趟(默认 a → b → a),一趟 leg 帧,到头停 pause 帧转身。低着头慢慢走,到头抬眼想一下、眼睛先转过去人再转;mark = 头顶冒省略号 */
+/**
+ * 来回踱步:at 帧起在 a、b 之间走 laps 趟(默认 a → b → a),一趟 leg 帧,到头停 pause 帧转身。
+ * 走的时候脸侧向前进方向、低着头;到头抬眼想一下 → 眼睛先瞟过去 → 脸从这边扫过正面转到那边(不是一下翻面),脚下倒两步;走完脸转回正面。
+ * mark = 头顶冒省略号。不用 flip,方向都写在侧脸里。
+ */
 export function pace(f: number, o: PaceOpt): Act {
   const { at, a, b, laps = 2, leg = 40, pause = 14, stride = 20, mark = true } = o;
-  const first = dirOf(a, b) < 0;
-  if (f < at) return { x: a[0], y: a[1], flip: first };
+  const TURN = 0.75;
+  const d0 = dirOf(a, b);
+  if (f < at - 6) return { x: a[0], y: a[1] };
+  if (f < at) {
+    // 起步前:脸先转向要去的方向,头低下去
+    const c = smooth(u(f, at - 6, 6));
+    return { x: a[0], y: a[1], flip: false, turn: d0 * TURN * c, look: [0, 4 * c] };
+  }
   const end = paceEnd(o);
   const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const T = leg + pause;
   const i = Math.min(laps - 1, Math.floor((f - at) / T));
   const p0 = i % 2 === 0 ? a : b;
   const p1 = i % 2 === 0 ? b : a;
-  const flip = dirOf(p0, p1) < 0;
+  const dir = dirOf(p0, p1);
   const w = f - at - i * T;
   const k = Math.min(1, (f - at) / 8, Math.max(0, (end + 10 - f) / 8));
   const above = mark && k > 0 ? <g transform={`translate(0 ${-2 * Math.sin(f * 0.2)})`}><KeMark kind="dots" k={k} c={5} /></g> : undefined;
   if (w < leg) {
+    // 走:脸朝前进方向,低着头
     const t = w / leg;
     const p = sineIO(t);
-    return { x: lerp(p0[0], p1[0], p), y: lerp(p0[1], p1[1], p), flip, pose: 'walk', phase: ((i * dist + dist * p) / stride) * Math.PI, lean: 3 * Math.sin(Math.PI * t), squash: 0.97, look: [2, 4], above };
+    return { x: lerp(p0[0], p1[0], p), y: lerp(p0[1], p1[1], p), flip: false, pose: 'walk', phase: ((i * dist + dist * p) / stride) * Math.PI, lean: dir * 3 * Math.sin(Math.PI * t), leanFeet: true, squash: 0.97, turn: dir * TURN, look: [dir * 2, 4], above };
   }
+  if (f >= end) {
+    // 走完:脸转回正面,抬眼
+    const c = 1 - smooth(u(f, end, 9));
+    return { x: p1[0], y: p1[1], flip: false, turn: dir * TURN * c, look: [0, -4 * k], above: f < end + 10 ? above : undefined };
+  }
+  // 到头:身子往前一冲停住、抬眼想 → 眼睛先瞟向回去的方向 → 脸从这边扫过正面转到那边(身子一压、脚下倒两步)
   const q = (w - leg) / pause;
-  if (f >= end) return { x: p1[0], y: p1[1], flip, look: [0, -4 * k], above: f < end + 10 ? above : undefined };
-  // 到头:停一下抬眼想 → 眼睛先看向回去的方向 → 身子一压转过去
-  const turned = q >= 0.6;
-  return { x: p1[0], y: p1[1], flip: turned ? !flip : flip, squash: 1 - 0.08 * Math.sin(Math.PI * u(q, 0.4, 0.4)), lean: 3 * Math.exp(-6 * q), look: q < 0.35 ? [0, -4] : turned ? [4, 0] : [-4, 0], above };
+  const sweep = smooth(u(q, 0.3, 0.5));
+  const eyes = smooth(u(q, 0.18, 0.18));
+  const tap = Math.sin(2 * Math.PI * 1.5 * u(q, 0.3, 0.5));
+  return {
+    x: p1[0],
+    y: p1[1],
+    flip: false,
+    squash: 1 - 0.07 * Math.sin(Math.PI * u(q, 0.3, 0.5)),
+    lean: dir * 4 * Math.exp(-7 * q),
+    leanFeet: true,
+    turn: dir * TURN * (1 - 2 * sweep),
+    legLift: [Math.max(0, tap) * 5, Math.max(0, -tap) * 5, Math.max(0, tap) * 5, Math.max(0, -tap) * 5],
+    look: [lerp(dir, -dir * 3, eyes) * (1 - sweep * 0.3), lerp(-4, 4, smooth(u(q, 0.6, 0.4)))],
+    above,
+  };
 }
 
 // ───────── 15 跨过去 ─────────
@@ -629,7 +816,7 @@ export function leapOver(f: number, o: LeapOpt): Act {
   if (f < off) {
     const p = u(f, at, run) ** 1.5;
     const g = smooth(u(f, off - 3, 3)); // 最后一步踩实、往下一沉
-    return { x: lerp(from[0], t0[0], p), y: from[1], flip, pose: 'run', phase: ((Math.abs(t0[0] - from[0]) * p) / 34) * Math.PI, squash: 1 - 0.2 * g, lean: -8 * g, aL: 12, aR: 12, look: [4, -1], face: { brows: 'firm' } };
+    return { x: lerp(from[0], t0[0], p), y: from[1], flip, pose: 'run', phase: ((Math.abs(t0[0] - from[0]) * p) / 34) * Math.PI, squash: 1 - 0.2 * g, lean: -8 * g, turn: 0.8 * u(f, at, 3), aL: 12, aR: 12, look: [4, -1], face: { brows: 'firm' } };
   }
   const land = off + air;
   if (f < land) {
@@ -642,6 +829,7 @@ export function leapOver(f: number, o: LeapOpt): Act {
       pose: 'jump',
       squash: 1 + 0.2 * (1 - v) ** 2 + 0.1 * v * v - 0.06 * Math.sin(Math.PI * v),
       lean: lerp(13, -9, smooth(v)), // 起跳往前扑,下落时脚先伸出去
+      turn: 0.5,
       aL: 12 + 140 * expoOut(v * 2),
       aR: 12 + 140 * expoOut(v * 2),
       look: [3, v < 0.5 ? -3 : 4],
@@ -652,7 +840,7 @@ export function leapOver(f: number, o: LeapOpt): Act {
   const g = f - land;
   if (g > 44) return { x: to[0], y: to[1], flip };
   const arm = g < 4 ? lerp(152, 92, g / 4) : lerp(92, 12, smooth(u(g, 10, 10)));
-  return onGround({ x: lerp(l[0], to[0], 1 - (1 - u(g, 0, slide)) ** 2), y: to[1], flip, squash: 1 - 0.32 * Math.exp(-0.24 * g) * Math.cos(0.5 * g), lean: 10 * Math.exp(-0.2 * g) * Math.cos(0.4 * g), aL: arm, aR: arm, face: g < 5 ? { eyes: 'squeeze' } : undefined });
+  return onGround({ x: lerp(l[0], to[0], 1 - (1 - u(g, 0, slide)) ** 2), y: to[1], flip, squash: 1 - 0.32 * Math.exp(-0.24 * g) * Math.cos(0.5 * g), lean: 10 * Math.exp(-0.2 * g) * Math.cos(0.4 * g), turn: 0.5 * (1 - smooth(u(g, 10, 14))), aL: arm, aR: arm, face: g < 5 ? { eyes: 'squeeze' } : undefined });
 }
 
 // ───────── 配件(画在同一个 <svg> 里,画面坐标) ─────────

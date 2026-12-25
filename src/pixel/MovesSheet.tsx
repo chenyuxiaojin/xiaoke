@@ -14,7 +14,6 @@ import {
   Smoke,
   backpedal,
   climb,
-  climbTop,
   crawl,
   dive,
   diveLand,
@@ -65,7 +64,7 @@ const WALL = 150;
 const LEDGE = 118;
 
 const CELLS: Cell[] = [
-  { name: 'tiptoe 蹑手蹑脚', act: (f, x, y) => [tiptoe(f, { at: 14, from: [x - 140, y], to: [x + 140, y], steps: 6, beat: 13 })] },
+  { name: 'tiptoe 蹑手蹑脚', act: (f, x, y) => [tiptoe(f, { at: 10, from: [x - 125, y], to: [x + 125, y], steps: 6, beat: 13 })] },
   { name: 'backpedal 倒退着走', act: (f, x, y) => [backpedal(f, { at: 22, until: 84, from: [x + 120, y], to: [x - 120, y] })] },
   {
     name: 'skid 滑步急停',
@@ -90,7 +89,7 @@ const CELLS: Cell[] = [
   },
   {
     name: 'crawl 匍匐',
-    act: (f, x, y) => [crawl(f, { at: 12, until: 96, from: [x - 160, y], to: [x + 130, y] })],
+    act: (f, x, y) => [crawl(f, { at: 12, until: 96, from: [x - 160, y], to: [x + 130, y], beat: 11, s: S })],
     front: (_f, x, y) => (
       <g>
         <rect x={x - 80} y={y - 78} width={160} height={14} fill="#3b4d85" />
@@ -141,14 +140,13 @@ const CELLS: Cell[] = [
     fx: (_f, x, y) => block(x + WALL, y - 190, 40, 190),
     front: (f, x, y) => <Bang f={f} at={32} x={x + WALL - 4} y={y - 60} s={S} />,
   },
-  { name: 'floatDown 飘落', act: (f, x, y) => [floatDown(f, { at: 4, from: [x - 30, y - 150], to: [x + 30, y], dur: 82, sway: 70, swings: 2 })] },
+  { name: 'floatDown 飘落', act: (f, x, y) => [floatDown(f, { at: 4, from: [x - 30, y - 104], to: [x + 30, y], dur: 80, sway: 64, swings: 2 })] },
   {
     name: 'climb 爬上去',
-    act: (f, x, y) => [travel(f, [[2, x - 170, y], [20, x - 44, y]]), f >= 20 ? climb(f, { at: 28, from: [x - 44, y], to: [x + 96, y - LEDGE] }) : null],
+    act: (f, x, y) => [travel(f, [[2, x - 170, y], [20, x - 44, y]]), f >= 20 ? climb(f, { at: 28, from: [x - 44, y], to: [x + 84, y - LEDGE], s: S }) : null],
     fx: (f, x, y) => (
       <g>
         {block(x + 10, y - LEDGE, 200, LEDGE)}
-        <Dust f={f} at={climbTop({ at: 28, from: [0, 0], to: [0, 0] })} x={x + 96} y={y - LEDGE} s={0.9} n={4} />
       </g>
     ),
     ground: (px, x, y) => (px > x + 10 ? y - LEDGE : y),

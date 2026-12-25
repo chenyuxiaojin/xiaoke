@@ -211,8 +211,13 @@ const sgn = (p: KeState) => (p.flip ? -1 : 1);
 export const onKe = (p: KeState, lx: number, ly: number): [number, number] => {
   const e = p.pop !== undefined ? emote(p.pop, p.popK ?? 1) : { sx: 1, sy: 1, dy: 0 }, q = p.squash ?? 1;
   const breath = !p.pose || p.pose === 'stand' ? 1 + 0.014 * Math.sin((p.phase ?? 0) * 0.17) : 1;
-  const r = ((p.lean ?? 0) * Math.PI) / 180, X = (lx * e.sx) / Math.sqrt(q), Y = ly * e.sy * q * breath + 44, s = p.s ?? 1;
-  return [p.x + sgn(p) * s * (X * Math.cos(r) - Y * Math.sin(r)), p.y + s * (-44 + X * Math.sin(r) + Y * Math.cos(r) + e.dy)];
+  // 12-25:认得本体新加的腿长(身子跟着升降)和歪身以脚为轴;这两样不用时算出来和原来一样
+  const legUp = 16 * ((p.legLen ?? 1) - 1);
+  const r = ((p.lean ?? 0) * Math.PI) / 180, s = p.s ?? 1;
+  const feet = !!p.leanFeet && r !== 0;
+  const px = feet ? Math.sign(r) * 36 : 0, py = feet ? 0 : -(44 + legUp);
+  const X = (lx * e.sx) / Math.sqrt(q) - px, Y = (ly - legUp) * e.sy * q * breath - py;
+  return [p.x + sgn(p) * s * (px + X * Math.cos(r) - Y * Math.sin(r)), p.y + s * (py + X * Math.sin(r) + Y * Math.cos(r) + e.dy)];
 };
 /** 身子歪了多少度(画面上的方向) */
 export const tiltOf = (p: KeState) => sgn(p) * (p.lean ?? 0);

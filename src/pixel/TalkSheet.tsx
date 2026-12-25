@@ -8,7 +8,7 @@ import { poses } from '../poses';
 import { FONT_STACKS, colors } from '../tokens';
 import { PixelKe } from './PixelKe';
 import { type Act, Dust, KeShadow, autoBlink, keAct, shadowOf } from './act';
-import { argue, bow, callOut, eavesdrop, explain, facepalm, highFive, hush, lookAround, pointUp, ponder, present, sayNo, tapFoot, tapFootHits, whisper } from './talk';
+import { TAP_FOOT_X, argue, bow, callOut, eavesdrop, explain, facepalm, highFive, hush, lookAround, pointUp, ponder, present, sayNo, tapFoot, tapFootHits, whisper } from './talk';
 
 export const TALK_LOOP = 120;
 const S = 1.6;
@@ -35,7 +35,7 @@ const CELLS: Cell[] = [
   { name: 'whisper 说悄悄话', act: (f) => [whisper(f, { at: 14, until: 98 })] },
   { name: 'argue 争辩', act: (f) => [argue(f, { at: 14, until: 96 })] },
   { name: 'pointUp 注意', act: (f) => [pointUp(f, { at: 24, until: 92 })] },
-  { name: 'tapFoot 等得不耐烦', act: (f) => [tapFoot(f, TAP)], fx: (f, x, y) => tapFootHits(TAP).map((at) => <Dust key={at} f={f} at={at} x={x - 20} y={y} s={0.7} n={4} />) },
+  { name: 'tapFoot 等得不耐烦', act: (f) => [tapFoot(f, TAP)], fx: (f, x, y) => tapFootHits(TAP).map((at) => <Dust key={at} f={f} at={at} x={x + TAP_FOOT_X * S} y={y} s={0.7} n={4} />) },
   { name: 'lookAround 左右张望', act: (f) => [lookAround(f, { at: 16, until: 96 })] },
 ];
 

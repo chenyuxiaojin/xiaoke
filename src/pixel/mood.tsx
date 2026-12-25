@@ -4,6 +4,7 @@
  *   得意 smug · 翻白眼 eyeRoll · 松一口气 relief · 恍然大悟 eureka · 生闷气 sulk · 倒吸一口气 gasp · 骄傲 proud
  * 参数只收时间点(帧号)和幅度方向;方向(dir / away / side)都是小克「本地」方向,小克转身(flip)后调用处自己换算。
  * 每个动作按 disney-animation-rule-skill 拆成 预备(反方向一点)→ 发力 → 冲过头 → 回落;身子高矮都以脚底为轴,脚不离原地(跺脚、蹦起来除外)。
+ * 12-25 用上本体的新本事:捂嘴、捂眼、拍嘴、擦汗都是真的把手伸到身前(frontL / frontR);歪身一律脚钉地、另一侧的腿伸长够着地(feet());踮脚、腿软用腿长(legLen);躲开视线用侧脸(turn)。
  * 特效(那口气、火苗、眼泪、星星…)用 Bits 像素画法画,挂在 above 上:原点 = 头顶中心往上 10,向下为正,眼睛在 (±24, 34),脚底在 82。
  * Act 带不了的东西单独给(样张 MoodSheet.tsx 里有用法):
  *   fumeTint / shiverTint → 身子染色,摊在 <PixelKe {...p} {...fumeTint(f, o)} /> 上;
@@ -13,7 +14,7 @@ import React from 'react';
 import { rand } from '../critter/critterCore';
 import { poses } from '../poses';
 import { type Act, bounce, clamp01, lerp, overshoot, sineIO } from './act';
-import { Bits, KE_BODY, KeMark, P } from './PixelKe';
+import { Bits, type FrontHand, KE_BODY, KeMark, P } from './PixelKe';
 import { turnTo } from './work';
 
 type Vec = [number, number];
@@ -24,6 +25,19 @@ const HEAD = 72;
 const EYE_H = 48;
 /** above 不跟着身子压扁:身子高矮是 q 时,把贴在头上(h = HEAD)或脸上(h = EYE_H)的东西挪到位 */
 const ride = (q: number, node: React.ReactNode, h = HEAD) => <g transform={`translate(0 ${h * (1 - q)})`}>{node}</g>;
+/** above 也不跟着歪身:动作用了 leanFeet(歪向那侧的脚钉在地上)时,把贴在头上脸上的东西绕同一只脚转过去。foot = 脚底在 above 坐标里多低(站着 82,坐着 70) */
+/**
+ * 歪身、脚不离地:歪向那侧的脚钉住当轴(leanFeet),另一侧的几条腿伸长到刚好够着地(不然那边的脚会悬空)。
+ * rot = 歪多少度(+ = 本地右边),q = 这一帧身子高矮。摊在动作返回的那一层里:{ ...feet(rot, q) }
+ */
+const feet = (rot: number, q = 1): Act => ({
+  lean: rot,
+  leanFeet: true,
+  legLift: [-32, -16, 16, 32].map((c) => (-Math.abs(Math.sign(rot) * 36 - c) * Math.tan((Math.abs(rot) * Math.PI) / 180)) / q),
+});
+/** 伸到身前的手到位几成:a 帧起甩过去、d 帧冲过头 over、再 4 帧落稳在 1 */
+const reach = (f: number, a: number, d = 4, over = 0.12) => poses(f, [[a, 0], [a + d, 1 + over], [a + d + 4, 1]]);
+const tilt = (rot: number, node: React.ReactNode, foot = 82) => <g transform={`rotate(${rot} ${Math.sign(rot) * 36} ${foot})`}>{node}</g>;
 
 // ───────── 特效色(小克自己的色用 KE_BODY) ─────────
 const BREATH = '#eaf1ff';
@@ -192,28 +206,6 @@ export const Akimbo: React.FC<{ side: 1 | -1; k?: number; color?: string }> = ({
   );
 };
 
-const PAW_SHADE = '#A85A3A';
-/**
- * 捂嘴的那截小臂:从身子边上(手的下沿)横着伸到嘴前,上下和指尖垫一圈深色(原图害羞捂脸的画法),和身子同色也看得出是手。
- * k = 0..1 伸过来多少;side = 哪只手;q = 这一帧身子高矮。本体那只手照常平放着,当上臂。
- */
-export const MouthHand: React.FC<{ k: number; side?: 1 | -1; q?: number; color?: string }> = ({ k, side = 1, q = 1, color = KE_BODY }) => {
-  if (k <= 0.03) return null;
-  const edge = 44 / Math.sqrt(q);
-  const tip = lerp(edge, -P * 1.25, clamp01(k) + Math.max(0, k - 1) * 0.5);
-  const y = 45 + 28 * (1 - q);
-  const rim = 0.32 * P;
-  const paw = Math.min(P * 2.5, edge - tip); // 指尖那一截是拳头,比小臂粗一圈
-  return (
-    <g transform={`scale(${side} 1)`}>
-      <rect x={tip + paw - rim} y={y + P * 0.4 - rim} width={Math.max(0, edge - tip - paw + rim)} height={P * 1.5 + rim * 2} fill={PAW_SHADE} />
-      <rect x={tip - rim} y={y - rim} width={paw + rim * 2} height={P * 2.3 + rim * 2} fill={PAW_SHADE} />
-      <rect x={tip + paw - 0.5} y={y + P * 0.4} width={Math.max(0, edge - tip - paw + 1)} height={P * 1.5} fill={color} />
-      <rect x={tip} y={y} width={paw} height={P * 2.3} fill={color} />
-    </g>
-  );
-};
-
 // ───────── 动作 ─────────
 
 /** 叹气:at 那一帧把气吐出去——之前先吸一口(身子、肩抬高),吐的时候肩一沉、身子瘪下去、吐出一小团气,再慢慢回来。dur = 吐完到站直几帧,dir = 气往哪边吐 */
@@ -225,7 +217,7 @@ export function sigh(f: number, o: { at: number; dur?: number; dir?: 1 | -1 }): 
   const lift = clamp01((q - 1) / 0.07);
   return {
     squash: q,
-    lean: dir * 3 * drop,
+    ...feet(dir * 3 * drop, q),
     aL: 12 + 30 * lift,
     aR: 12 + 30 * lift,
     look: f < at ? [0, -3 * lift] : [dir * 2 * drop, 4 * drop],
@@ -234,31 +226,29 @@ export function sigh(f: number, o: { at: number; dur?: number; dir?: 1 | -1 }): 
   };
 }
 
-/** 偷笑:at 起先往旁边瞄一眼,一只手横过来捂住嘴,身子缩着一抖一抖——四下一串、喘一拍再来,另一只手跟着一颠一颠;until 手放回去。beat = 一抖几帧,side = 哪只手捂 */
+/** 偷笑:at 起先侧过脸往旁边瞄一眼(身子跟着抻高一点)→ 一只手甩到嘴上捂住(冲过头一点再落稳),身子缩着一抖一抖——四下一串、喘一拍再来,捂嘴的手跟着抖,另一只手一颠一颠;until 手放回去。beat = 一抖几帧,side = 哪只手捂 */
 export function giggle(f: number, o: { at: number; until: number; beat?: number; side?: 'L' | 'R' }): Act | null {
   const { at, until, beat = 5, side = 'R' } = o;
-  if (f < at - 4 || f > until + 8) return null;
+  if (f < at - 4 || f > until + 10) return null;
   const d = side === 'R' ? 1 : -1;
-  const k = f < until ? overshoot(f, at, 8, 0.12) : 1 - sineIO(u(f, until, 8));
+  const glance = poses(f, [[at - 4, 0], [at - 1, 1], [at + 3, 1], [at + 8, 0.25]]) * (1 - sineIO(u(f, until, 8)));
+  const k = f < until ? reach(f, at + 2, 4, 0.14) : 1 - sineIO(u(f, until, 8));
   const kk = clamp01(k);
-  const t = f - at - 6;
+  const t = f - at - 8;
   const on = t >= 0 && f < until;
   const burst = on ? (t % (beat * 6) < beat * 4 ? 1 : 0.2) : 0;
   const ph = on ? (t % beat) / beat : 0;
   const jig = burst * (ph < 0.4 ? ph / 0.4 : 1 - (ph - 0.4) / 0.6); // 快上慢下
-  const q = (1 - 0.08 * kk) * (1 + 0.07 * jig);
+  const q = (1 + 0.04 * glance * (1 - kk)) * (1 - 0.08 * kk) * (1 + 0.07 * jig);
   const free = 12 + (10 + 26 * jig) * kk;
+  const hand: FrontHand = { to: [d * 4, -30 - 2 * jig], k, hand: [18, 18] };
   return {
-    ...(side === 'R' ? { aR: 12, aL: free } : { aL: 12, aR: free }),
+    ...(side === 'R' ? { frontR: hand, aL: free } : { frontL: hand, aR: free }),
     squash: q,
-    look: f < at + 5 ? [-d * 3 * u(f, at - 4, 3), 0] : [0, 2 * kk],
-    face: f < at + 5 ? { blush: 0.5 * kk } : { eyes: kk > 0.4 ? 'happy' : undefined, blush: 0.9 * kk },
-    above: (
-      <g>
-        <MouthHand k={k} side={d} q={q} />
-        {on && burst > 0.5 ? ride(q, <GiggleTicks f={t} k={kk} beat={beat} />) : null}
-      </g>
-    ),
+    turn: -d * 0.42 * glance,
+    look: [-d * 3 * glance * (1 - kk), 0],
+    face: f < at + 6 ? { blush: 0.5 * kk } : { eyes: kk > 0.4 ? 'happy' : undefined, blush: 0.9 * kk },
+    above: on && burst > 0.5 ? ride(q, <GiggleTicks f={t} k={kk} beat={beat} />) : undefined,
   };
 }
 
@@ -302,21 +292,29 @@ export function fume(f: number, o: FumeOpt): Act | null {
   };
 }
 
-/** 害羞:at 被看到一愣(眼睛睁大)→ 身子缩起来左右扭,两手一高一低绞着,脸越来越红,眼睛躲到 away 那边、隔一阵偷瞄回来一眼 → until 收 */
+/** 害羞:at 被看到一愣(眼睛睁大)→ 脸扭到 away 那边、两只手甩上来捂住眼睛(躲开那侧的手先到,另一只晚两帧),身子缩起来左右扭(脚不离地),脸越来越红;隔一阵朝人那侧的手往下滑开、露出一只眼睛偷瞄一眼又赶紧捂回去 → until 放手回正 */
 export function shy(f: number, o: { at: number; until: number; away?: 1 | -1 }): Act | null {
   const { at, until, away = -1 } = o;
-  if (f < at || f > until + 10) return null;
+  if (f < at || f > until + 12) return null;
   const t = f - at;
   if (t < 4) return { squash: 1 + 0.06 * Math.sin((Math.PI * t) / 4), face: { eyes: 'wide', blush: 0.3 } };
-  const k = f < until ? sineIO(u(f, at + 4, 9)) : 1 - sineIO(u(f, until, 10));
+  const k = f < until ? sineIO(u(f, at + 4, 9)) : 1 - sineIO(u(f, until + 2, 10));
+  const hA = f < until ? reach(f, at + 4, 4, 0.1) : 1 - sineIO(u(f, until, 8)); // 躲开那侧的手
+  const hB = f < until ? reach(f, at + 6, 4, 0.1) : 1 - sineIO(u(f, until + 2, 8)); // 朝人那侧的手,晚两帧
   const sway = Math.sin((t - 4) * 0.27);
-  const peekBack = f < until && t > 24 && (t - 24) % 34 < 5;
+  const pt = (t - 26) % 34;
+  const peek = t > 26 && f < until - 4 ? poses(pt, [[0, 0], [3, 1], [8, 1], [10, 0]]) : 0;
+  const tn = away * 0.45 * k;
+  const ex = tn * P * 1.75; // 侧脸时眼睛挪了多少
+  const cover = (side: 1 | -1, hk: number, open: number): FrontHand => ({ to: [side * 24 + ex + side * 5 * open, -52 + 17 * open], k: hk, hand: [18, 24 - 8 * open] });
+  const a = cover(away, hA, 0);
+  const b = cover(away > 0 ? -1 : 1, hB, peek);
   return {
+    ...(away > 0 ? { frontR: a, frontL: b } : { frontL: a, frontR: b }),
     squash: 1 - 0.08 * k + 0.015 * Math.abs(sway) * k,
-    lean: (away * 2 + 4 * sway) * k,
-    aL: 12 + (22 + 12 * sway) * k,
-    aR: 12 + (22 - 12 * sway) * k,
-    look: peekBack ? [-away * 4, 0] : [away * 4 * k, 4 * k],
+    ...feet((away * 2.5 + 2 * sway) * k, 1 - 0.08 * k),
+    turn: tn,
+    look: [-away * 4 * peek, 0],
     face: { blush: Math.min(1, 0.3 + k), brows: 'worry' },
   };
 }
@@ -342,7 +340,7 @@ export function sob(f: number, o: { at: number; until: number; beat?: number }):
   };
 }
 
-/** 打哈欠:at 起眼皮先耷拉一下 → 仰头、身子抻长、嘴张大(黑方块,原图打哈欠就这么画)、一只手抬到脸边、哈出一团气 → 合上时身子一沉、眼角挤出一滴泪 → 回正。dur = 张开到合上几帧,side = 哪只手捂 */
+/** 打哈欠:at 起眼皮先耷拉一下 → 仰头、身子抻长、嘴张大(黑方块,原图打哈欠就这么画)、一只手晚一点甩到嘴前盖住半张嘴、一下一下拍,另一只手伸懒腰,哈出一团气 → 合上时身子一沉、手才放下、眼角挤出一滴泪 → 回正。dur = 张开到合上几帧,side = 哪只手捂 */
 export function yawn(f: number, o: { at: number; dur?: number; side?: 'L' | 'R' }): Act | null {
   const { at, dur = 42, side = 'R' } = o;
   const open = at + 10;
@@ -352,28 +350,45 @@ export function yawn(f: number, o: { at: number; dur?: number; side?: 'L' | 'R' 
   const d = side === 'R' ? 1 : -1;
   const q = poses(f, [[at - 8, 1], [at - 1, 0.95], [open, 1.11], [close, 1.15], [end, 0.92], [end + 7, 0.97], [end + 16, 1]]);
   const k = poses(f, [[at - 1, 0], [open, 1], [close, 1], [end, 0]]);
-  const hand = poses(f, [[at + 2, 12], [open + 2, 108], [open + 7, 94], [close, 94], [end + 3, 12]]);
+  // 捂嘴的手:嘴张开一半才抬(晚起)→ 甩到嘴前冲过头 → 张着的时候一下一下拍 → 嘴合上以后才放下(晚停)
+  const pats = Math.max(1, Math.floor((close - open - 5) / 7));
+  const pt = f - (open + 4);
+  const pat = pt > 0 && pt < pats * 7 ? 0.5 - 0.5 * Math.cos((2 * Math.PI * pt) / 7) : 0;
+  const hk = (f < close ? reach(f, at + 4, 5, 0.12) : 1 - sineIO(u(f, close + 1, 9))) - 0.17 * pat;
+  const HX = 10; // 手停在嘴的哪一侧(离中线多远):盖住半张嘴,另一半露着
+  const hand: FrontHand = { to: [d * HX, -31], k: hk, hand: [14, 26] };
   const other = 12 + 44 * poses(f, [[at + 4, 0], [open + 5, 1], [close + 2, 1], [end + 5, 0]]); // 另一只手晚一点跟着伸个懒腰
+  const rot = -d * 3 * k;
+  // 嘴(黑方块)画在 above 上、会盖住手,所以只画手没挡住的那一半:手的内沿(连深色边)往外的都不画
+  const mw = 10 * (0.45 + 0.6 * k);
+  const mh = 15 * (0.2 + 1.2 * k);
+  const edge = hk > 0.03 ? (55 + (HX - 55) * hk -(16 - 2 * clamp01(hk)) / 2 - 3) / Math.sqrt(q) : mw;
+  const mouthW = Math.min(mw, edge) + mw;
   return {
     squash: q,
-    lean: -d * 3 * k,
+    ...feet(rot, q),
     look: [0, -4 * k],
-    ...(side === 'R' ? { aR: hand, aL: other } : { aL: hand, aR: other }),
+    ...(side === 'R' ? { frontR: hand, aL: other } : { frontL: hand, aR: other }),
     blink: f < at ? 0.65 * u(f, at - 8, 6) : 0,
     face: k > 0.2 ? { eyes: 'squeeze' } : f >= at && f < end + 9 ? { eyes: 'closed' } : undefined,
-    above: ride(
-      q,
+    above: tilt(
+      rot,
       <g>
-        {k > 0.05 ? <rect x={-12 * (0.45 + 0.6 * k)} y={51 - 8 * (0.2 + 1.2 * k)} width={24 * (0.45 + 0.6 * k)} height={16 * (0.2 + 1.2 * k)} fill="#000000" /> : null}
-        <BreathPuff t={(f - open - 2) / 24} from={[-d * 56, 40]} to={[-d * 78, -8]} />
-        {f > close && f < end + 12 ? <rect x={-d * 24 - d * 9 - 2} y={34 + 4 + 5 * u(f, end, 12)} width={4} height={5} fill={TEAR} opacity={1 - u(f, end + 4, 8)} /> : null}
+        {k > 0.05 && mouthW > 0.5 ? ride(q, <rect x={d > 0 ? -mw : mw - mouthW} y={51 - mh / 2} width={mouthW} height={mh} fill="#000000" />, 31) : null}
+        {ride(
+          q,
+          <g>
+            <BreathPuff t={(f - open - 2) / 24} from={[-d * 56, 40]} to={[-d * 78, -8]} />
+            {f > close && f < end + 12 ? <rect x={-d * 24 - d * 9 - 2} y={34 + 4 + 5 * u(f, end, 12)} width={4} height={5} fill={TEAR} opacity={1 - u(f, end + 4, 8)} /> : null}
+          </g>,
+          EYE_H,
+        )}
       </g>,
-      EYE_H,
     ),
   };
 }
 
-/** 打瞌睡:at 起犯困——头一点一点往下沉,一次比一次沉,沉到底猛地往回一抬又接着沉;wake 那一帧惊醒:一下蹿直、眼睛瞪大、手一张,左右看两眼装没事。period = 点一下头几帧,dir = 往哪边歪 */
+/** 打瞌睡:at 起犯困——头一点一点往下沉,一次比一次沉(腿跟着一软、脚不离地),沉到底猛地往回一抬又接着沉;wake 那一帧惊醒:一下蹿直、眼睛瞪大、手一张,左右看两眼装没事。period = 点一下头几帧,dir = 往哪边歪 */
 export function doze(f: number, o: { at: number; wake: number; period?: number; dir?: 1 | -1 }): Act | null {
   const { at, wake, period = 24, dir = 1 } = o;
   if (f < at || f > wake + 30) return null;
@@ -391,7 +406,8 @@ export function doze(f: number, o: { at: number; wake: number; period?: number; 
     const q = 1 - 0.2 * s;
     return {
       squash: q,
-      lean: dir * 6 * s,
+      ...feet(dir * 6 * s, q),
+      legLen: 1 - 0.3 * s, // 腿跟着一软
       look: [0, 4 * s],
       blink: 0.7 * u(f, at, 6),
       face: f > at + 6 ? { eyes: 'closed' } : undefined,
@@ -406,7 +422,8 @@ export function doze(f: number, o: { at: number; wake: number; period?: number; 
     squash: q,
     dy: w < 7 ? -7 * Math.sin((Math.PI * w) / 7) : 0,
     lift: w < 7 ? 7 * Math.sin((Math.PI * w) / 7) : 0,
-    lean: poses(f, [[wake, dir * 6 * s0], [wake + 3, -dir * 3], [wake + 11, 0]]),
+    ...feet(poses(f, [[wake, dir * 6 * s0], [wake + 3, -dir * 3], [wake + 11, 0]]), q),
+    legLen: poses(f, [[wake, 1 - 0.3 * s0], [wake + 3, 1.2], [wake + 8, 0.92], [wake + 14, 1]]),
     aL: arms,
     aR: arms,
     look: w < 12 ? [0, 0] : w < 18 ? [-4, 0] : w < 25 ? [4, 0] : [0, 0],
@@ -457,7 +474,8 @@ export function smug(f: number, o: { at: number; until: number }): Act | null {
   const glint = f - at - 4;
   return {
     squash: q,
-    lean: (-2 + 2 * Math.sin(t * 0.26)) * k,
+    ...feet((-2 + 2 * Math.sin(t * 0.26)) * k, q),
+    turn: 0.35 * k, // 斜着眼看人
     aL: 12,
     aR: 12,
     holdL: <Akimbo side={-1} k={k} />,
@@ -499,20 +517,22 @@ export function eyeRoll(f: number, o: { at: number; dur?: number; dir?: 1 | -1 }
   const open = Math.min(u(f, at, 2), 1 - u(f, back, 3));
   const k = 1 - sineIO(u(f, back, 6));
   const sag = poses(f, [[at, 0.97], [at + 5, 1.03], [at + 14, 0.94], [back, 0.94], [at + dur, 1]]);
+  const rot = dir * 4 * sineIO(u(f, at + 3, 11)) * k;
   return {
     squash: sag,
-    lean: dir * 4 * sineIO(u(f, at + 3, 11)) * k,
+    ...feet(rot, sag),
     face: open > 0.3 ? { eyes: 'tiny' } : { eyes: 'line' },
-    above: (
+    above: tilt(
+      rot,
       <g>
         {ride(sag, <RolledEyes a={sineIO(u(f, at + 1, 10))} k={open} dir={dir} />, EYE_H)}
         {ride(sag, <KeMark kind="dots" k={Math.min(u(f, at + 9, 6), 1 - u(f, back, 6))} c={5} />)}
-      </g>
+      </g>,
     ),
   };
 }
 
-/** 松一口气:at 之前绷着(挺直、手僵着、瞪眼、额角一滴汗、微微发抖,tense 帧)→ at 一下瘪下来、吐一口气 → 一只手抬到额头擦两下、把汗甩掉 → 笑着回正。dur = 松下来到站直几帧,side = 哪只手擦 */
+/** 松一口气:at 之前绷着(挺直、手僵着、瞪眼、额角一滴汗、微微发抖,tense 帧)→ at 一下瘪下来、吐一口气 → 一只手伸到额头另一侧、一把抹回来把那滴汗带走、往外上方一甩 → 笑着回正(手从 at + 7 抬到 at + 40 放下,dur 别短于 40)。dur = 松下来到站直几帧,side = 哪只手擦 */
 export function relief(f: number, o: { at: number; tense?: number; dur?: number; side?: 'L' | 'R' }): Act | null {
   const { at, tense = 16, dur = 46, side = 'R' } = o;
   if (f < at - tense || f > at + dur) return null;
@@ -531,20 +551,25 @@ export function relief(f: number, o: { at: number; tense?: number; dur?: number;
   }
   const t = f - at;
   const q = poses(f, [[at, 1.07], [at + 6, 0.81], [at + 13, 0.93], [at + 24, 0.9], [at + dur, 1]]);
-  const wipe = poses(f, [[at + 7, 12], [at + 14, 152], [at + 29, 152], [at + 38, 12]]) + (t > 14 && t < 29 ? 16 * Math.sin((t - 14) * 0.84) : 0);
+  // 擦汗:手抬到额头另一侧(再往外多带一点 = 预备)→ 一把抹回自己这侧、抹过头 → 往外上方一甩(汗这时飞出去)→ 放下
+  const hk = poses(f, [[at + 7, 0], [at + 13, 1], [at + 32, 1], [at + 40, 0]]);
+  const hx = poses(f, [[at + 13, -12], [at + 16, -18], [at + 23, 38], [at + 26, 32], [at + 29, 66], [at + 32, 60]]);
+  const hy = poses(f, [[at + 26, -63], [at + 29, -76], [at + 32, -70]]);
+  const hand: FrontHand = { to: [d * hx, hy], k: hk, hand: [20, 8] };
   const drop = clamp01((1 - q) / 0.19);
+  const rot = -d * 3 * drop;
   return {
     squash: q,
-    lean: -d * 3 * drop,
-    ...(side === 'R' ? { aR: wipe, aL: 12 } : { aL: wipe, aR: 12 }),
+    ...feet(rot, q),
+    ...(side === 'R' ? { frontR: hand } : { frontL: hand }),
     look: [0, 3 * drop],
     face: t < 30 ? { eyes: 'closed' } : { eyes: 'happy' },
-    above: ride(
-      q,
+    above: (
       <g>
-        <BreathPuff t={t / 20} from={[-d * 62, 46]} to={[-d * 104, 54]} />
-        {t < 16 ? <g transform={`translate(${d * 34} 30)`}><KeMark kind="sweat" k={1} c={4} /></g> : <SweatFlick t={(t - 16) / 13} dir={d} />}
-      </g>,
+        {ride(q, <BreathPuff t={t / 20} from={[-d * 62, 46]} to={[-d * 104, 54]} />)}
+        {t < 21 ? tilt(rot, ride(q, <g transform={`translate(${d * 34} 30)`}><KeMark kind="sweat" k={1} c={4} /></g>)) : null}
+        {t >= 27 ? ride(q, <g transform={`translate(${d * 14} -6)`}><SweatFlick t={(t - 27) / 13} dir={d} /></g>) : null}
+      </g>
     ),
   };
 }
@@ -594,14 +619,14 @@ export function sulk(f: number, o: SulkOpt): Act | null {
   return {
     pose: 'sit',
     squash: q,
-    lean: dir * 4 * peekK,
+    ...feet(dir * 4 * peekK, q),
     aL: 12,
     aR: 12,
-    above: ride(q, <g transform={`translate(${-dir * 28} 28)`}><AngerVein k={Math.min(u(f, sitFrom + 2, 5), 1 - u(f, sitTo - 6, 5))} pulse={huff} /></g>, 60),
+    above: tilt(dir * 4 * peekK, ride(q, <g transform={`translate(${-dir * 28} 28)`}><AngerVein k={Math.min(u(f, sitFrom + 2, 5), 1 - u(f, sitTo - 6, 5))} pulse={huff} /></g>, 60), 70),
   };
 }
 
-/** 倒吸一口气:at 之前先往前探一点 → at 猛地往 away 那边一缩、身子吸长、眼睛瞪大、两手晚两帧弹起来,头顶蹦出三道短线 → 僵住微微抖 → 慢慢松回来。dur = 整个多少帧 */
+/** 倒吸一口气:at 之前先往前探一点 → at 猛地往 away 那边一仰(那侧的脚钉住)、踮起来、身子吸长、眼睛瞪大、两手晚两帧弹起来,头顶蹦出三道短线 → 僵住微微抖 → 慢慢松回来。dur = 整个多少帧 */
 export function gasp(f: number, o: { at: number; dur?: number; away?: 1 | -1 }): Act | null {
   const { at, dur = 36, away = -1 } = o;
   if (f < at - 4 || f > at + dur) return null;
@@ -609,33 +634,39 @@ export function gasp(f: number, o: { at: number; dur?: number; away?: 1 | -1 }):
   const k = poses(f, [[at - 4, 0], [at - 1, -0.3], [at + 3, 1.18], [at + 7, 1], [rel, 1], [at + dur, 0]]);
   const arms = poses(f, [[at + 1, 12], [at + 5, 100], [at + 9, 80], [rel, 80], [at + dur - 1, 12]]);
   const stiff = f > at + 7 && f < rel ? (rand(stepOf(f, 2) * 4.1) - 0.5) * 1.6 : 0;
-  const q = 1 + 0.12 * k;
+  const q = 1 + 0.1 * k;
+  const rot = away * 5.5 * k + stiff;
+  const legLen = 1 + 0.3 * k; // 吸气时踮起来一点
   return {
-    dx: away * 11 * k,
-    lean: away * 4 * k + stiff,
+    dx: away * 4 * k,
+    ...feet(rot, q),
+    legLen,
     squash: q,
     aL: arms,
     aR: arms,
     look: [-away * 3 * clamp01(k), 0],
     face: f >= at && f < rel + 5 ? { eyes: 'wide', brows: 'up' } : undefined,
-    above: ride(q, <GaspTicks t={(f - at) / 11} />),
+    above: tilt(rot, ride(q, <GaspTicks t={(f - at) / 11} />), 82 + 16 * (legLen - 1)),
   };
 }
 
-/** 骄傲:at 先往下一沉 → 踮起脚、胸一挺(冲过头再落回踮着的高度)、下巴抬起来眯眼笑,头顶三颗星星一颗接一颗蹦出来、一大一小地闪 → until 脚跟落地、回正 */
+/** 骄傲:at 先屈腿往下一沉 → 踮起脚(腿真的拉长,冲过头再落回踮着的高度)、胸一挺、下巴抬起来眯眼笑,头顶三颗星星一颗接一颗蹦出来、一大一小地闪,踮着的脚跟隔一阵颠一下 → until 脚跟落地、回正 */
 export function proud(f: number, o: { at: number; until: number }): Act | null {
   const { at, until } = o;
   if (f < at - 6 || f > until + 12) return null;
   const up = f < until ? poses(f, [[at - 6, 0], [at - 1, -0.55], [at + 4, 1.25], [at + 9, 1]]) : poses(f, [[until, 1], [until + 5, -0.3], [until + 12, 0]]);
   const k = clamp01(up);
   const t = Math.max(0, f - at - 9);
-  const q = 1 + 0.13 * up + 0.012 * Math.sin(t * 0.4) * k;
+  // 踮着的时候脚跟一颠一颠:隔 24 帧落半截、弹回去
+  const ph = (t - 10) % 24;
+  const dip = f < until - 4 && t > 10 && ph < 8 ? Math.sin((Math.PI * ph) / 8) : 0;
+  const q = 1 + 0.05 * up + 0.03 * dip;
   const stars: [number, number, number][] = [[-36, 0, 3], [0, -16, 8], [36, 0, 13]];
   return {
     squash: q,
-    lean: 1.3 * Math.sin(t * 0.3) * k,
-    aL: 12 + 16 * k,
-    aR: 12 + 16 * k,
+    legLen: Math.max(0.4, 1 + 0.75 * up - 0.3 * dip * k), // 真踮脚:腿拉长,脚底不动
+    aL: 12 + (16 - 10 * dip) * k,
+    aR: 12 + (16 - 10 * dip) * k,
     look: [0, -4 * k],
     face: k > 0.4 ? { eyes: 'happy', blush: 0.6 } : undefined,
     above: ride(

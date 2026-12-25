@@ -122,7 +122,7 @@ export type FrontHand = { to: [number, number]; k?: number; hand?: [number, numb
 /**
  * 12-25 给本体加的几样(都不传就和原来一模一样,老片子不变):
  *   frontL / frontR = 伸到身前的手(见 FrontHand)。给了哪只,身侧那只手就按平放画成胳膊肘。
- *   turn = -1..1 侧过脸:两只眼睛一起往那边挪、远的那只变窄,转过一半以后远的那只手藏到身后。+ = 本地右边。
+ *   turn = -1..1 侧过脸:两只眼睛一起往那边挪、远的那只变窄;脸朝的那一侧的手慢慢缩到身子后面(不然像个鼻子),另一侧的手往里收一半。+ = 本地右边。
  *   legLen = 腿长倍数(踮脚 > 1,蹲 < 1),身子跟着升降,脚底不动。
  *   legLift / legSwing = 四条腿各自抬多高 / 前后摆多少(本地像素,顺序 = 外左、内左、内右、外右),叠在姿势自带的步子上。
  *   leanFeet = true:歪身时以歪向那侧的脚为轴(那只脚钉在地上),不传 = 以身子中心为轴(原来的样子)。
@@ -343,6 +343,8 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
   // 约定和 Critter 一样:角度 0 垂着,90 平举,170 举高。这个角色的手平时就是横着的一小块,所以 12 以下都按平放画;
   //  越往上举,手越竖,肩头也从身子侧面中间挪到上角:举到头是两块竖在头顶两角的方块(官方那个举手的样子),同时伸长一点。
   const shoulderY = top + ARM_Y;
+  // 侧脸时手往里收多少:脸朝的那一侧整只缩到身后,另一侧收一半(转得越多收得越多,不跳)
+  const tuckOf = (side: -1 | 1) => (tn === 0 ? 0 : Math.abs(tn) * (side * tn > 0 ? ARM_L + P * 0.6 : ARM_L * 0.5));
   const arm = (side: -1 | 1, ang: number, hold?: React.ReactNode) => {
     const r = clamp((ang - 12) / 150);
     const up = r * 90;
@@ -350,7 +352,7 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     const px = HW - 1 - (ARM_T / 2 - 1) * r;
     const py = shoulderY - (ARM_Y - ARM_T / 2) * r;
     return (
-      <g key={side} transform={`translate(${side * px} ${py}) scale(${side} 1) rotate(${-up})`}>
+      <g key={side} transform={`translate(${side * (px - tuckOf(side))} ${py}) scale(${side} 1) rotate(${-up})`}>
         <rect x={-P * 0.6} y={-ARM_T / 2} width={len + P * 0.6} height={ARM_T} fill={body} />
         {hold ? <g transform={`translate(${len - P * 0.6} 0) rotate(${up}) scale(${side} 1)`}>{hold}</g> : null}
       </g>
@@ -368,7 +370,7 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     const hand = fh.hand ?? [ARM_T, ARM_T];
     const off = fh.off ?? [0, 0];
     // 胳膊肘 = 身侧那块手(平放)的外端往里一点
-    const elbow: [number, number] = [side * (HW - 1 + ARM_L - P * 0.5), shoulderY];
+    const elbow: [number, number] = [side * (HW - 1 + ARM_L - P * 0.5 - tuckOf(side)), shoulderY];
     const wrist: [number, number] = [elbow[0] + (fh.to[0] - elbow[0]) * k, elbow[1] + (fh.to[1] - elbow[1]) * k];
     const at: [number, number] = [wrist[0] + off[0] * kk, wrist[1] + off[1] * kk];
     const size: [number, number] = [ARM_T + (hand[0] - ARM_T) * kk, ARM_T + (hand[1] - ARM_T) * kk];
@@ -395,9 +397,11 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
   };
   const hasL = !!frontL && (frontL.k ?? 1) > 0.03;
   const hasR = !!frontR && (frontR.k ?? 1) > 0.03;
-  // 侧过脸超过一半:远的那只手藏到身后
-  const showL = p.arms !== false && !(tn > 0.5);
-  const showR = p.arms !== false && !(tn < -0.5);
+  const showL = p.arms !== false;
+  const showR = p.arms !== false;
+  // 脸朝的那一侧的手画在身子后面
+  const behindL = tn < 0;
+  const behindR = tn > 0;
   // 歪身的轴:默认身子中心;leanFeet = 歪向那侧最外面那只脚的外沿
   const pivot = leanFeet && rot !== 0 ? `${Math.sign(rot) * (LEGS[3] + LEG_W)} 0` : `0 ${midY}`;
 
@@ -409,9 +413,11 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     <g transform={`translate(${x + jx * s} ${y}) scale(${s * (flip ? -1 : 1)} ${s})`} opacity={opacity}>
       <g transform={`translate(0 ${bob}) rotate(${rot} ${pivot}) scale(${sx} ${sy})`}>
         {legs}
+        {showL && behindL ? arm(-1, hasL ? 12 : aL, holdL) : null}
+        {showR && behindR ? arm(1, hasR ? 12 : aR, holdR) : null}
         <rect x={-HW} y={top} width={BW} height={BH} fill={body} />
-        {showL ? arm(-1, hasL ? 12 : aL, holdL) : null}
-        {showR ? arm(1, hasR ? 12 : aR, holdR) : null}
+        {showL && !behindL ? arm(-1, hasL ? 12 : aL, holdL) : null}
+        {showR && !behindR ? arm(1, hasR ? 12 : aR, holdR) : null}
         {!back && blush > 0 ? (
           <g fill={BLUSH} opacity={clamp(blush) * (1 - sil)}>
             <rect x={ecx[0] - P * 2.1} y={ecy + P * 1.25} width={P * 1.5} height={P * 0.7} />
