@@ -7,6 +7,7 @@
  *   HandsSheet   手上的活(hands.tsx)
  *   TalkSheet    讲解和交流(talk.tsx)
  *   StuntSheet   被外力折腾(stunt.tsx)
+ *   BodySheet    本体的新本事:身前的手、侧脸、腿长、单腿抬、歪身脚钉地
  *   NewActsReel  上面 5 张新样张连成一条(40 秒)
  *   KeSheet      表情、姿势、头顶符号、手里的东西
  *   ClawdGallery 桌宠原图自带的 50 段动画(原样播,不改图)
@@ -14,6 +15,7 @@
 import React from 'react';
 import { Composition } from 'remotion';
 import { ActSheet } from './pixel/ActSheet';
+import { BodySheet } from './pixel/BodySheet';
 import { ClawdGallery } from './pixel/ClawdGallery';
 import { ExtraSheet } from './pixel/ExtraSheet';
 import { HandsSheet } from './pixel/HandsSheet';
@@ -36,6 +38,7 @@ export const Root: React.FC = () => (
     <Composition id="HandsSheet" component={HandsSheet} {...sheet} durationInFrames={120} />
     <Composition id="TalkSheet" component={TalkSheet} {...sheet} durationInFrames={120} />
     <Composition id="StuntSheet" component={StuntSheet} {...sheet} durationInFrames={120} />
+    <Composition id="BodySheet" component={BodySheet} {...sheet} durationInFrames={90} />
     <Composition id="NewActsReel" component={NewActsReel} {...sheet} durationInFrames={NEW_ACTS_REEL_FRAMES} />
     <Composition id="KeSheet" component={KeSheet} {...sheet} durationInFrames={180} />
     <Composition id="ClawdGallery" component={ClawdGallery} {...sheet} durationInFrames={300} />

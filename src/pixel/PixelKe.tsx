@@ -108,7 +108,34 @@ const snap = (v: number, step: number) => Math.sign(v) * Math.round(Math.abs(v) 
  *   整体 flip 时这两样也跟着镜像,带字的东西由调用方自己再翻回来。
  *   arms = false:没有手(第 261–273 句「大模型只会想和说,动不了手」)。
  */
-export type PixelKeExtra = { onHead?: React.ReactNode; onBody?: React.ReactNode; arms?: boolean };
+export type PixelKeExtra = { onHead?: React.ReactNode; onBody?: React.ReactNode; arms?: boolean } & KeBodyExtra;
+
+/**
+ * 伸到身前的一只手(12-25 加):这个角色的手原本只会从身侧往上举,够不到脸前、嘴边、额头、另一只手。
+ *   to = 手伸到哪(身子坐标:原点 = 脚底中心,向上为负,和 onBody 同一套);k = 0..1 从身侧伸过去几成;
+ *   hand = 手那一块的宽高(默认和身侧的手一样大);off = 手相对手腕偏多少;finger = 手上竖起一根指头的宽高;
+ *   hold = 这只手里拿的东西(原点 = 手心)。
+ *   画法:身侧那一块留着当胳膊肘,从它往 to 画一截细一圈的前臂 + 一块手,盖在脸上面,压在身子上的那部分带一圈深色边。
+ */
+export type FrontHand = { to: [number, number]; k?: number; hand?: [number, number]; off?: [number, number]; finger?: [number, number]; hold?: React.ReactNode };
+
+/**
+ * 12-25 给本体加的几样(都不传就和原来一模一样,老片子不变):
+ *   frontL / frontR = 伸到身前的手(见 FrontHand)。给了哪只,身侧那只手就按平放画成胳膊肘。
+ *   turn = -1..1 侧过脸:两只眼睛一起往那边挪、远的那只变窄,转过一半以后远的那只手藏到身后。+ = 本地右边。
+ *   legLen = 腿长倍数(踮脚 > 1,蹲 < 1),身子跟着升降,脚底不动。
+ *   legLift / legSwing = 四条腿各自抬多高 / 前后摆多少(本地像素,顺序 = 外左、内左、内右、外右),叠在姿势自带的步子上。
+ *   leanFeet = true:歪身时以歪向那侧的脚为轴(那只脚钉在地上),不传 = 以身子中心为轴(原来的样子)。
+ */
+export type KeBodyExtra = {
+  frontL?: FrontHand;
+  frontR?: FrontHand;
+  turn?: number;
+  legLen?: number;
+  legLift?: number[];
+  legSwing?: number[];
+  leanFeet?: boolean;
+};
 
 export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
   const baseTxt = useClawdSvg('clawd-static-base');
@@ -144,7 +171,15 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     green = 0,
     sil = 0,
     silColor = '#2a1a33',
+    frontL,
+    frontR,
+    turn = 0,
+    legLen = 1,
+    legLift,
+    legSwing,
+    leanFeet = false,
   } = p;
+  const tn = Math.max(-1, Math.min(1, turn));
   const eyes = face.eyes ?? 'dot';
   const brows = face.brows ?? 'none';
   const blush = face.blush ?? 0;
@@ -209,6 +244,10 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     rot += (rand(stepNo(phase) * 5.3) - 0.5) * 3;
   }
 
+  if (legLen !== 1) legH *= legLen;
+  if (legLift) legLift.forEach((v, i) => (lift[i] += v ?? 0));
+  if (legSwing) legSwing.forEach((v, i) => (swing[i] += v ?? 0));
+
   const top = -(legH + BH) + sink;
   const bot = top + BH;
   const midY = top + BH / 2;
@@ -216,7 +255,8 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
   // ---- 眼睛 ----
   const lx = snap(look[0], 4);
   const ly = snap(look[1], 4);
-  const ecx = [-EYE_X + lx, EYE_X + lx];
+  const turnX = tn * P * 1.75;
+  const ecx = [-EYE_X + lx + turnX, EYE_X + lx + turnX];
   const ecy = top + EYE_Y + ly;
   const bar = (cx: number, cy: number, w: number, h: number, key: React.Key, fill = eyeC) => <rect key={key} x={cx - w / 2} y={cy - h / 2} width={w} height={h} fill={fill} />;
   const c3 = (P * 2) / 3;
@@ -273,6 +313,13 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     }
   })();
 
+  // 侧脸:远的那只眼睛横向收窄(近大远小)
+  const eyeOut = tn === 0 ? eyeNode : eyeNode.map((n, i) => {
+    const far = (tn > 0 ? 0 : 1) === i;
+    const k = far ? 1 - 0.45 * Math.abs(tn) : 1;
+    return <g key={i} transform={`translate(${ecx[i]} 0) scale(${k} 1) translate(${-ecx[i]} 0)`}>{n}</g>;
+  });
+
   // 眉毛:眼睛上方一根斜条。firm / angry 往中间压,worry 往两边垂,up 抬高
   const browNode = (() => {
     if (brows === 'none') return null;
@@ -310,17 +357,61 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
     );
   };
 
+  // ---- 伸到身前的手 ----
+  const FORE = ARM_T * 0.7;
+  const shade = mixColor(body, '#5a1f0a', 0.36);
+  const frontArm = (side: -1 | 1, fh?: FrontHand) => {
+    if (!fh) return null;
+    const k = fh.k ?? 1;
+    if (k <= 0.03) return null;
+    const kk = clamp(k);
+    const hand = fh.hand ?? [ARM_T, ARM_T];
+    const off = fh.off ?? [0, 0];
+    // 胳膊肘 = 身侧那块手(平放)的外端往里一点
+    const elbow: [number, number] = [side * (HW - 1 + ARM_L - P * 0.5), shoulderY];
+    const wrist: [number, number] = [elbow[0] + (fh.to[0] - elbow[0]) * k, elbow[1] + (fh.to[1] - elbow[1]) * k];
+    const at: [number, number] = [wrist[0] + off[0] * kk, wrist[1] + off[1] * kk];
+    const size: [number, number] = [ARM_T + (hand[0] - ARM_T) * kk, ARM_T + (hand[1] - ARM_T) * kk];
+    const fg = fh.finger && kk > 0.6 ? [fh.finger[0], fh.finger[1] * clamp((kk - 0.6) / 0.4)] : null;
+    const len = Math.hypot(wrist[0] - elbow[0], wrist[1] - elbow[1]);
+    const ang = (Math.atan2(wrist[1] - elbow[1], wrist[0] - elbow[0]) * 180) / Math.PI;
+    const shapes = (g: number, fill: string) => (
+      <g fill={fill}>
+        <rect x={-g} y={-FORE / 2 - g} width={len + 2 * g} height={FORE + 2 * g} transform={`translate(${elbow[0]} ${elbow[1]}) rotate(${ang})`} />
+        <rect x={at[0] - size[0] / 2 - g} y={at[1] - size[1] / 2 - g} width={size[0] + 2 * g} height={size[1] + 2 * g} />
+        {fg ? <rect x={at[0] - fg[0] / 2 - g} y={at[1] - size[1] / 2 - fg[1] - g + 1} width={fg[0] + 2 * g} height={fg[1] + 2 * g} /> : null}
+      </g>
+    );
+    return (
+      <g key={`f${side}`}>
+        {/* 深色边只留在身子范围里(手伸出身子外面的部分不描边) */}
+        <svg x={-HW} y={top} width={BW} height={BH} viewBox={`${-HW} ${top} ${BW} ${BH}`} overflow="hidden">
+          <g transform="translate(0 1)">{shapes(3, shade)}</g>
+        </svg>
+        {shapes(0, body)}
+        {fh.hold ? <g transform={`translate(${at[0]} ${at[1]})`}>{fh.hold}</g> : null}
+      </g>
+    );
+  };
+  const hasL = !!frontL && (frontL.k ?? 1) > 0.03;
+  const hasR = !!frontR && (frontR.k ?? 1) > 0.03;
+  // 侧过脸超过一半:远的那只手藏到身后
+  const showL = p.arms !== false && !(tn > 0.5);
+  const showR = p.arms !== false && !(tn < -0.5);
+  // 歪身的轴:默认身子中心;leanFeet = 歪向那侧最外面那只脚的外沿
+  const pivot = leanFeet && rot !== 0 ? `${Math.sign(rot) * (LEGS[3] + LEG_W)} 0` : `0 ${midY}`;
+
   const legs = LEGS.map((lx0, i) => (
     <rect key={i} x={lx0 + swing[i]} y={bot - 1} width={LEG_W} height={Math.max(P * 0.3, legH + 1 - lift[i])} fill={body} />
   ));
 
   return (
     <g transform={`translate(${x + jx * s} ${y}) scale(${s * (flip ? -1 : 1)} ${s})`} opacity={opacity}>
-      <g transform={`translate(0 ${bob}) rotate(${rot} 0 ${midY}) scale(${sx} ${sy})`}>
+      <g transform={`translate(0 ${bob}) rotate(${rot} ${pivot}) scale(${sx} ${sy})`}>
         {legs}
         <rect x={-HW} y={top} width={BW} height={BH} fill={body} />
-        {p.arms === false ? null : arm(-1, aL, holdL)}
-        {p.arms === false ? null : arm(1, aR, holdR)}
+        {showL ? arm(-1, hasL ? 12 : aL, holdL) : null}
+        {showR ? arm(1, hasR ? 12 : aR, holdR) : null}
         {!back && blush > 0 ? (
           <g fill={BLUSH} opacity={clamp(blush) * (1 - sil)}>
             <rect x={ecx[0] - P * 2.1} y={ecy + P * 1.25} width={P * 1.5} height={P * 0.7} />
@@ -328,10 +419,12 @@ export const PixelKe: React.FC<CritterProps & PixelKeExtra> = (p) => {
           </g>
         ) : null}
         {back ? null : browNode}
-        {back ? null : eyeNode}
+        {back ? null : eyeOut}
         {back ? null : tearNode}
         {p.onBody ? <g>{p.onBody}</g> : null}
         {p.onHead ? <g transform={`translate(0 ${top})`}>{p.onHead}</g> : null}
+        {showL ? frontArm(-1, frontL) : null}
+        {showR ? frontArm(1, frontR) : null}
       </g>
       {above ? <g transform={`translate(0 ${top - 10 + bob * 0.6})`}>{above}</g> : null}
     </g>

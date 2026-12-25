@@ -10,6 +10,7 @@
  *
  * 合成规则(keAct):x / y = 后写的覆盖;dx / dy 累加;squash 相乘;lean、look 相加;aL / aR 有值就覆盖;
  *   face 合并;blink 取大;pose / phase / pop / above / hold / flip 后写的覆盖。没写的动作层(null / false)跳过。
+ *   12-25 加:frontL / frontR(伸到身前的手)、legLift / legSwing、leanFeet 后写的覆盖;turn(侧脸)相加;legLen(腿长)相乘。
  *
  * 动作都按 disney-animation-rule-skill 拆成事件姿势:预备(反方向一点)→ 发力 → 超调 → 回落停稳。
  *   跳:下蹲预备 → 起跳拉长 → 弧线飞行(拉长 / 前倾)→ 落地压扁 → 回弹;压扁拉长以脚底为轴(PixelKe 已处理)。
@@ -21,9 +22,9 @@ import React from 'react';
 import type { CritterProps, Face, Pose } from '../critter/Critter';
 import { rand } from '../critter/critterCore';
 import { colors } from '../tokens';
-import { KeMark, P, type MarkKind } from './PixelKe';
+import { KeMark, P, type FrontHand, type KeBodyExtra, type MarkKind } from './PixelKe';
 
-export type KeProps = CritterProps;
+export type KeProps = CritterProps & KeBodyExtra;
 type Vec = [number, number];
 
 /** 一层动作 */
@@ -52,6 +53,18 @@ export type Act = {
   tearT?: number;
   /** 离地高度(世界像素,给影子用;跳起来时 > 0) */
   lift?: number;
+  /** 伸到身前的手(见 PixelKe 的 FrontHand):后写的覆盖 */
+  frontL?: FrontHand;
+  frontR?: FrontHand;
+  /** 侧过脸 -1..1:相加 */
+  turn?: number;
+  /** 腿长倍数:相乘 */
+  legLen?: number;
+  /** 四条腿各自抬高 / 前后摆(外左、内左、内右、外右):后写的覆盖 */
+  legLift?: number[];
+  legSwing?: number[];
+  /** 歪身以歪向那侧的脚为轴:后写的覆盖 */
+  leanFeet?: boolean;
 };
 
 // ───────── 基础曲线 ─────────
@@ -115,6 +128,13 @@ export function keAct(f: number, base: KeProps, ...acts: (Act | null | false | u
     if (a.opacity !== undefined) o.opacity = (o.opacity ?? 1) * a.opacity;
     if (a.tearT !== undefined) o.tearT = a.tearT;
     if (a.lift) lift += a.lift;
+    if (a.frontL !== undefined) o.frontL = a.frontL;
+    if (a.frontR !== undefined) o.frontR = a.frontR;
+    if (a.turn) o.turn = Math.max(-1, Math.min(1, (o.turn ?? 0) + a.turn));
+    if (a.legLen !== undefined) o.legLen = (o.legLen ?? 1) * a.legLen;
+    if (a.legLift !== undefined) o.legLift = a.legLift;
+    if (a.legSwing !== undefined) o.legSwing = a.legSwing;
+    if (a.leanFeet !== undefined) o.leanFeet = a.leanFeet;
   }
   const s = (o.s ?? 1) * sMul;
   return {
