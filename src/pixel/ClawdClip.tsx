@@ -26,6 +26,31 @@ const load = (name: string) => {
   return p;
 };
 
+/**
+ * 图是从别人的仓库取来的,放进页面之前先过一遍:能跑代码的东西一律拿掉,只留画和动画。
+ * 先在 <template> 里解析(这里面的东西不会执行、不会加载),清完再放进页面。
+ *   拿掉:script / foreignObject / iframe / object / embed;所有 on 开头的事件属性;
+ *         不是指向图内(#…)或内嵌图片(data:image/…)的链接;样式里的 @import。
+ */
+const BLOCKED = 'script,foreignObject,iframe,object,embed';
+const safeSvg = (html: string): DocumentFragment => {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const frag = tpl.content;
+  for (const bad of Array.from(frag.querySelectorAll(BLOCKED))) bad.remove();
+  // 样式里不许从外面再拉东西
+  for (const st of Array.from(frag.querySelectorAll('style'))) st.textContent = (st.textContent ?? '').replace(/@import[^;]*;?/gi, '');
+  for (const node of Array.from(frag.querySelectorAll('*'))) {
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const value = attr.value.trim().toLowerCase();
+      if (name.startsWith('on')) node.removeAttribute(attr.name);
+      else if ((name === 'href' || name === 'xlink:href' || name === 'src') && !value.startsWith('#') && !value.startsWith('data:image/')) node.removeAttribute(attr.name);
+    }
+  }
+  return frag;
+};
+
 /** 图的画布(格):大多数是 -15 -25 45 45,个别不一样,所以每张自己读 */
 const boxOf = (txt: string) => {
   const m = /viewBox="([-\d.]+)[ ,]+([-\d.]+)[ ,]+([-\d.]+)[ ,]+([-\d.]+)"/.exec(txt);
@@ -77,7 +102,7 @@ export const ClawdClip: React.FC<ClawdClipProps> = ({ name, t, x, y, unit, flip 
     const root = el.shadowRoot ?? el.attachShadow({ mode: 'open' });
     const key = `${name}|${noShadow}`;
     if (el.dataset.key !== key) {
-      root.innerHTML = `<style>svg{width:100%;height:100%;display:block;overflow:visible}${noShadow ? '#ground-shadow,.shadow-anim,[id*="shadow"]{display:none!important}' : ''}</style>${txt}`;
+      root.replaceChildren(safeSvg(`<style>svg{width:100%;height:100%;display:block;overflow:visible}${noShadow ? '#ground-shadow,.shadow-anim,[id*="shadow"]{display:none!important}' : ''}</style>${txt}`));
       el.dataset.key = key;
     }
     const svg = root.querySelector('svg');
