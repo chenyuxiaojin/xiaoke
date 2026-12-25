@@ -8,6 +8,7 @@ import React from 'react';
 import { Composition } from 'remotion';
 import { ActSheet } from './pixel/ActSheet';
 import { ClawdGallery } from './pixel/ClawdGallery';
+import { ExtraSheet } from './pixel/ExtraSheet';
 import { KeSheet } from './pixel/KeSheet';
 
 const FPS = 30;
@@ -15,6 +16,7 @@ const FPS = 30;
 export const Root: React.FC = () => (
   <>
     <Composition id="ActSheet" component={ActSheet} fps={FPS} width={1920} height={1080} durationInFrames={90} />
+    <Composition id="ExtraSheet" component={ExtraSheet} fps={FPS} width={1920} height={1080} durationInFrames={90} />
     <Composition id="KeSheet" component={KeSheet} fps={FPS} width={1920} height={1080} durationInFrames={180} />
     <Composition id="ClawdGallery" component={ClawdGallery} fps={FPS} width={1920} height={1080} durationInFrames={300} />
   </>
