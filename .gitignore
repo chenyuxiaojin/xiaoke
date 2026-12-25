@@ -1,0 +1,8 @@
+node_modules/
+out/
+.remotion/
+.cache/
+.DS_Store
+
+# 桌宠原图不进仓库:版权归原作者,用 scripts/get-art.sh 从原仓库取(见 public/clawd/来源.md)
+public/clawd/*.svg

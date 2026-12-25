@@ -1,0 +1,26 @@
+{
+  "name": "xiaoke",
+  "version": "0.1.0",
+  "private": true,
+  "description": "小克动作库:用代码摆动作的像素小克(Remotion)",
+  "license": "MIT",
+  "scripts": {
+    "dev": "remotion studio",
+    "art": "bash scripts/get-art.sh",
+    "sheet": "remotion still ActSheet out/ActSheet.png --frame=30",
+    "render": "remotion render ActSheet out/ActSheet.mp4 --codec=h265",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "4.0.551",
+    "@remotion/renderer": "4.0.551",
+    "@types/react": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}
