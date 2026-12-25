@@ -39,7 +39,9 @@ import {
   blink2Out,
   blownAway,
   deflate,
+  deflateHole,
   deflatePuffs,
+  deflateSide,
   flatten,
   flattenTop,
   flattenUp,
@@ -88,7 +90,7 @@ const wind = (x: number, y: number): WindOpt => ({ at: 10, until: 98, from: [x -
 const blown = (x: number, y: number): BlownOpt => ({ at: 70, from: [x - 50, y], to: [x + 290, y - 250], brace: 36 });
 const miss = (x: number, y: number): MissOpt => ({ at: 22, edge: [x - 70, y - 120], drop: 120, out: 80 });
 const hang = (x: number, y: number): HangOpt => ({ at: 0, edge: [x, y - 205], s: S, slip: 62 });
-const swing = (x: number, y: number): SwingOpt => ({ at: 26, pivot: [x, y - 296], from: [x - 112, y - 70], to: [x + 112, y - 70], s: S, dur: 34 });
+const swing = (x: number, y: number): SwingOpt => ({ at: 26, pivot: [x, y - 296], from: [x - 112, y - 70], to: [x + 112, y - 70], s: S, dur: 34, reach: 1 });
 const flat: FlattenOpt = { at: 34, hold: 34 };
 const ice: FreezeOpt = { at: 8, rise: 26, hold: 38 };
 const bolt: ZapOpt = { at: 18, dur: 28 };
@@ -140,8 +142,8 @@ const CELLS: Cell[] = [
     act: (f, x, y) => [swingAcross(f, swing(x, y))],
     fx: (f, x, y) => (
       <g>
-        <rect x={x - CW / 2 + 6} y={y - 70} width={118} height={12} fill={WALL} />
-        <rect x={x + CW / 2 - 124} y={y - 70} width={118} height={12} fill={WALL} />
+        <rect x={x - CW / 2 + 6} y={y - 70} width={CW / 2 - 6 - 112 + 47} height={72} fill={WALL} />
+        <rect x={x + 112 - 47} y={y - 70} width={CW / 2 - 6 - 112 + 47} height={72} fill={WALL} />
         <Rope from={swing(x, y).pivot} to={swingRope(f, swing(x, y))} s={S} />
         <Dust f={f} at={swingLanded(swing(x, y))} x={x + 112} y={y - 70} s={1.2} />
       </g>
@@ -187,7 +189,11 @@ const CELLS: Cell[] = [
   {
     name: 'deflate 泄气',
     act: (f) => [deflate(f, leak)],
-    fx: (f, x, y) => deflatePuffs(leak).map((t, i) => <AirPuffs key={t} f={f} at={t} x={x + (i % 2 ? -1 : 1) * 62} y={y - 58 + i * 12} dir={i % 2 ? -1 : 1} k={0.7} s={S} />),
+    over: (f, x, y) =>
+      deflatePuffs(leak).map((t, i) => {
+        const h = deflateHole(i, leak);
+        return <AirPuffs key={t} f={f} at={t} x={x + h[0] * S} y={y - h[1] * S} dir={deflateSide(i)} k={1.25} s={S} />;
+      }),
   },
   {
     name: 'inflate 鼓起来',

@@ -30,10 +30,16 @@ const pin = (deg: number) => ({ dx: MID * Math.sin(deg * RAD), dy: MID * (1 - Ma
 /** 抖:每 every 帧换一个 −0.5..0.5 的数 */
 const jit = (f: number, seed = 0, every = 1) => rand(Math.floor(f / every) * 1.37 + seed * 9.1) - 0.5;
 /** 手抓着世界里一点 H 吊着、身子歪 deg 度、拉长 q 倍时,PixelKe 的 x / y 该是多少 */
-const fromHands = (H: Vec, deg: number, q: number, s: number): Vec => {
-  const d = HAND * q - MID;
-  return [H[0] - s * d * Math.sin(deg * RAD), H[1] + s * (MID + d * Math.cos(deg * RAD))];
+const fromHands = (H: Vec, deg: number, q: number, s: number, c = 0): Vec => {
+  const d = (HAND - c) * q - (MID - c);
+  return [H[0] - s * d * Math.sin(deg * RAD), H[1] + s * (MID - c + d * Math.cos(deg * RAD))];
 };
+/** 腿原长、四条腿各自的中线、最外面那只脚的外沿(本地单位;c = LEG × (1 − legLen) 就是腿收短了多少) */
+const LEG = 16;
+const LEGX = [-32, -16, 16, 32];
+const FOOT = 36;
+/** 歪身(leanFeet)时让四只脚都还粘在地上:每条腿该再伸长多少(填进 legLift,负数 = 伸长)。sy = 这一帧的 squash */
+const groundedLegs = (deg: number, sy: number) => LEGX.map((lx) => (-(FOOT - (Math.sign(deg) * lx) / Math.sqrt(sy)) * Math.tan(Math.abs(deg) * RAD)) / sy);
 
 // ───────── 顶风 ─────────
 export type WindOpt = {
@@ -59,7 +65,7 @@ export function windBlown(f: number, o: WindOpt): Act {
     // 风来了:先被吹得一仰,手被掀起来
     const c = sineIO(u(f, at - 6, 6));
     const lean = -dir * 12 * k * c;
-    return { x: from[0], y: from[1], lean, ...pin(lean), ...arm(12 + 48 * c, 12 + 88 * c), squash: 1 + 0.03 * c, face: { eyes: 'squeeze' } };
+    return { x: from[0], y: from[1], lean, leanFeet: true, ...arm(12 + 48 * c, 12 + 88 * c), squash: 1 + 0.03 * c, turn: dir * 0.6 * c, face: { eyes: 'squeeze' } };
   }
   if (f >= until) {
     // 风停了:正往前顶着,一下子往前栽,晃回来站稳
@@ -67,7 +73,7 @@ export function windBlown(f: number, o: WindOpt): Act {
     if (w > 28) return { x: to[0], y: to[1] };
     const lean = -dir * 12 * k * Math.exp(-0.2 * w) * Math.cos(0.45 * w);
     const a = 1 - sineIO(u(f, until, 10));
-    return { x: to[0], y: to[1], lean, ...pin(lean), ...arm(12 + 48 * a, 12 + 88 * a), squash: 1 + 0.03 * a, face: { eyes: w < 6 ? 'squeeze' : w < 16 ? 'wide' : undefined } };
+    return { x: to[0], y: to[1], lean, leanFeet: true, ...arm(12 + 48 * a, 12 + 88 * a), squash: 1 + 0.03 * a, turn: dir * 0.6 * a, face: { eyes: w < 6 ? 'squeeze' : w < 16 ? 'wide' : undefined } };
   }
   const c = ((f - at) / (until - at)) * steps;
   const i = Math.floor(c);
@@ -80,7 +86,9 @@ export function windBlown(f: number, o: WindOpt): Act {
     pose: 'walk',
     phase: n * Math.PI * 2,
     lean,
-    ...pin(lean),
+    // 歪身以歪向那侧的脚为轴(后仰压在后脚、前顶压在前脚),脸侧过去迎着风
+    leanFeet: true,
+    turn: dir * 0.6,
     ...arm(poses(t, [[0, 60], [0.2, 70], [0.42, 60], [0.72, 80], [1, 60]]), poses(t, [[0, 100], [0.2, 122], [0.42, 90], [0.72, 20], [1, 100]])),
     squash: poses(t, [[0, 1.03], [0.2, 1.06], [0.42, 0.98], [0.72, 0.89], [1, 1.03]]),
     look: [dir * 3, 0],
@@ -131,7 +139,6 @@ export function blownAway(f: number, o: BlownOpt): Act {
   if (f < at) {
     const c = u(f, b0, brace);
     const lean = dir * k * poses(f, [[b0, 0], [b0 + 6, -17], [at - 6, -21], [at - 2, -6], [at, 12]]);
-    const p = pin(lean);
     const losing = f >= at - 4;
     const up = sineIO(u(f, at - 5, 5));
     const shield = lerp(84, 150, up);
@@ -139,9 +146,11 @@ export function blownAway(f: number, o: BlownOpt): Act {
     return {
       x: from[0],
       y: from[1],
-      dx: p.dx + dir * 20 * c * c + jit(f, 1, 2) * 2 * c,
-      dy: p.dy,
+      dx: dir * 20 * c * c + jit(f, 1, 2) * 2 * c,
       lean,
+      // 顶着风往后坐:压在后脚上;脸侧过去迎着风,最后被掀起来才转回来
+      leanFeet: true,
+      turn: -dir * 0.6 * sineIO(u(f, b0, 6)) * (1 - up),
       squash: poses(f, [[b0, 1], [b0 + 6, 0.86], [at - 3, 0.84], [at, 1.1]]),
       pose: 'walk',
       phase: -c * c * 11,
@@ -156,7 +165,9 @@ export function blownAway(f: number, o: BlownOpt): Act {
   const [x, y] = arcPoint(from, to, p, h);
   const sw = 2 * Math.PI * turns * p;
   const r = 30 * Math.sin(Math.PI * p);
-  const p0 = pin(12 * dir * k);
+  // 离地那一帧身子还压在前脚上歪着,头几帧把这点位移慢慢放掉(不然会跳一下)
+  const p1 = pin(12 * dir * k);
+  const p0 = { dx: p1.dx + dir * FOOT * (1 - Math.cos(12 * k * RAD)), dy: p1.dy - FOOT * Math.sin(Math.abs(12 * k) * RAD) };
   const hold = 1 - u(t, 0, 0.25);
   return {
     x,
@@ -210,12 +221,17 @@ export function missStep(f: number, o: MissOpt): Act {
     if (w < 5) return { x, y: edge[1], flip, pose: 'walk', phase: stride(f), look: [3, -2], face: { eyes: 'happy' } };
     if (w < 10) return { x, y: edge[1], flip, pose: 'stand', phase: 0, look: [0, 5], face: { eyes: 'dot', brows: 'up' } };
     const c = sineIO(u(f, tf - 3, 3));
+    // 愣了几帧才反应过来:四条腿在半空乱蹬(踩不着东西)
+    const pan = u(f, tf - 9, 4);
+    const sw = Math.sin(f * 2.4);
     return {
       x,
       y: edge[1],
       flip,
       pose: 'stand',
       phase: 0,
+      legSwing: LEGX.map((_, i) => (i % 2 ? 1 : -1) * 6 * pan * sw),
+      legLift: LEGX.map((_, i) => 6 * pan * Math.max(0, (i % 2 ? 1 : -1) * sw)),
       dx: jit(f, 2, 2) * 1.6,
       dy: -6 * c,
       squash: 1 + 0.08 * c,
@@ -305,11 +321,19 @@ const swingGeo = (o: SwingOpt) => {
 /** 荡过去里松手的那一帧、落地的那一帧 */
 export const swingRelease = (o: SwingOpt) => swingGeo(o).rel;
 export const swingLanded = (o: SwingOpt) => swingGeo(o).rel + swingGeo(o).air;
-/** 绳头这一帧在哪(画绳子用):松手前跟着手,松手后自己晃回去慢慢停 */
+/** 起荡前蹲下去几成(脚踩在起点不动):at − 10 开始蹲,at − 4 蹲到底,at 蹬直 */
+const swingCrouch = (f: number, o: SwingOpt) => poses(f, [[o.at - 10, 0], [o.at - 4, 1], [o.at, 0]]);
+const crouchLeg = (cr: number) => 1 - 0.55 * cr;
+const crouchQ = (cr: number) => 1 - 0.1 * cr;
+/** 绳头这一帧在哪(画绳子用):起荡前跟着蹲下去的手,荡的时候跟着手,松手后自己晃回去慢慢停 */
 export const swingRope = (f: number, o: SwingOpt): Vec => {
   const g = swingGeo(o);
+  if (f < o.at) {
+    const cr = swingCrouch(f, o);
+    return [o.from[0], o.from[1] - g.s * (HAND - LEG * (1 - crouchLeg(cr))) * crouchQ(cr)];
+  }
   const w = f - g.rel;
-  const phi = f < o.at ? g.phi0 : w < 0 ? lerp(g.phi0, g.phi1, sineIO((f - o.at) / g.dur)) : g.phiRel * Math.exp(-0.035 * w) * Math.cos(0.17 * w);
+  const phi = w < 0 ? lerp(g.phi0, g.phi1, sineIO((f - o.at) / g.dur)) : g.phiRel * Math.exp(-0.035 * w) * Math.cos(0.17 * w);
   return [o.pivot[0] + g.L * Math.sin(phi), o.pivot[1] + g.L * Math.cos(phi)];
 };
 const swingBody = (f: number, o: SwingOpt) => {
@@ -317,36 +341,45 @@ const swingBody = (f: number, o: SwingOpt) => {
   const dir = Math.sign(o.to[0] - o.from[0]) || 1;
   const t = (f - o.at) / g.dur;
   const H = swingRope(f, o);
-  const phi = Math.atan2(H[0] - o.pivot[0], H[1] - o.pivot[1]) / RAD;
-  // 身子先竖着,荡起来才顺到绳子的方向;脚拖在后面,快到头时往前一甩
-  const deg = -phi * sineIO(u(t, 0, 0.3)) + dir * (12 * Math.sin(Math.PI * Math.min(1, t * 1.4)) - 16 * sineIO(u(t, 0.55, 0.45)));
+  // 身子绕着抓绳的手转:一蹬,脚先甩到前面(整个身子从起点平台外侧让出去)→ 过最低点时竖直 →
+  //  快到对面时上身先到、脚拖在后面(从对面平台外侧上来),松手后脚才收到身子底下。前后两半是镜像的
+  //  (角度是按「身子侧边不蹭到平台角」算出来的:荡到最低点前后各两成时间里才换边)
+  const kick = outQuad(u(f, o.at, 6)) * (1 - sineIO(u(t, 0.32, 0.2)));
+  const arrive = sineIO(u(t, 0.48, 0.2));
+  const deg = -dir * 58 * (kick - arrive);
+  // 腿:蹬完马上收起来,过了平台再放下;到对面再收一次
+  const leg = 1 - 0.5 * Math.max(u(f, o.at, 2) * (1 - sineIO(u(t, 0.3, 0.2))), sineIO(u(t, 0.5, 0.2)));
   const q = 1 + 0.06 * Math.sin(Math.PI * clamp01(t));
-  const [x, y] = fromHands(H, deg, q, g.s);
-  return { x, y, deg, q };
+  const [x, y] = fromHands(H, deg, q, g.s, LEG * (1 - leg));
+  return { x, y, deg, q, leg };
 };
-/** 荡过去:两手举起抓住绳头,身子往后一让 → at 蹬出去,吊在绳上划一道弧(中间最快)→ 快到头松手飞一小段 → 落在 to 压一下站稳。绳子用 <Rope from={pivot} to={swingRope(f, o)} /> 画 */
+/**
+ * 荡过去:两手举起抓住绳头 → 脚踩着起点往下一蹲(绳头跟着手下去)→ at 蹬直、脚往前一甩荡出去,吊在绳上划一道弧(中间最快)
+ *   → 快到头上身先到、松手飞一小段,脚收到身子底下 → 落在 to 压一下站稳。绳子用 <Rope from={pivot} to={swingRope(f, o)} /> 画。
+ *   平台边沿放在 from / to 靠里那只脚的脚尖处(离脚底中心 36 × s),身子就不会穿过平台;reach 给 1 时两边一样高、最干净。
+ */
 export function swingAcross(f: number, o: SwingOpt): Act {
   const { at, from, to } = o;
   const g = swingGeo(o);
   const dir = Math.sign(to[0] - from[0]) || 1;
-  if (f < at - 12) return { x: from[0], y: from[1] };
+  if (f < at - 16) return { x: from[0], y: from[1] };
   if (f < at) {
-    const up = lerp(12, 165, sineIO(u(f, at - 12, 6)));
-    const deg = -dir * 7 * Math.sin(Math.PI * u(f, at - 6, 6));
-    const [x, y] = f < at - 6 ? from : fromHands(swingRope(f, o), deg, 1, g.s);
-    return { x, y, lean: deg, aL: up, aR: up, look: [dir * 3, -3], face: { eyes: 'dot', brows: 'firm' } };
+    const up = lerp(12, 165, sineIO(u(f, at - 16, 6)));
+    const cr = swingCrouch(f, o);
+    return { x: from[0], y: from[1], legLen: crouchLeg(cr), squash: crouchQ(cr), pose: 'stand', phase: 0, aL: up, aR: up, look: [dir * 3, cr > 0.3 ? 3 : -3], face: { eyes: cr > 0.5 ? 'squeeze' : 'dot', brows: 'firm' } };
   }
+  const swingLegs = (k: number): Act => ({ legLen: k, legSwing: LEGX.map(() => dir * 5 * (1 - k) * 2) });
   if (f < g.rel) {
     const b = swingBody(f, o);
     const t = (f - at) / g.dur;
-    return { x: b.x, y: b.y, lean: b.deg, squash: b.q, pose: 'jump', aL: 165, aR: 165, look: [dir * 3, 2], face: { eyes: t > 0.25 ? 'happy' : 'wide' } };
+    return { x: b.x, y: b.y, lean: b.deg, squash: b.q, ...swingLegs(b.leg), pose: 'stand', phase: 0, aL: 165, aR: 165, look: [dir * 3, 2], face: { eyes: t > 0.25 ? 'happy' : 'wide' } };
   }
   const tl = g.rel + g.air;
   const b = swingBody(g.rel, o);
   if (f < tl) {
     const t = (f - g.rel) / g.air;
     const [x, y] = arcPoint([b.x, b.y], to, t, 26 * g.s);
-    return { x, y, lean: lerp(b.deg, 0, sineIO(t)), squash: lerp(b.q, 1.08, t), pose: 'jump', aL: lerp(165, 120, t), aR: lerp(165, 120, t), look: [dir * 3, 4], face: { eyes: 'wide' } };
+    return { x, y, lean: lerp(b.deg, 0, sineIO(t)), squash: lerp(b.q, 1.08, t), ...swingLegs(lerp(b.leg, 1, t)), pose: 'stand', phase: 0, aL: lerp(165, 120, t), aR: lerp(165, 120, t), look: [dir * 3, 4], face: { eyes: 'wide' } };
   }
   const w = f - tl;
   if (w > 32) return { x: to[0], y: to[1] };
@@ -639,7 +672,7 @@ export type SuckOpt = {
   /** 拉多长 */
   k?: number;
 };
-/** 被吸走:at 起身子朝吸口歪过去、被一下一下越拉越长,脚钉在地上原地乱刨、一点点被拖过去 → go 脚一松,整条嗖地缩成一个点进了吸口,之后不画 */
+/** 被吸走:at 起身子朝吸口歪过去,脚扒着地不放,四条腿被一下一下越扯越长 → 离吸口远的脚先撑不住,一只一只啪地脱开(每脱一只身子一窜)→ 只剩最后一只脚,那条腿扯到最长 → go 这只也松了,整条嗖地缩成一个点进了吸口,之后不画 */
 export function sucked(f: number, o: SuckOpt): Act {
   const { at, go, from, to, fly = 7, k = 1 } = o;
   if (f < at) return { x: from[0], y: from[1] };
@@ -647,43 +680,71 @@ export function sucked(f: number, o: SuckOpt): Act {
   const sgn = Math.sign(dxT) || 1;
   const aim = Math.max(-75, Math.min(75, Math.atan2(dxT, -(to[1] - (from[1] - MID))) / RAD));
   const pull = (c: number) => c * (0.8 + 0.2 * Math.cos(c * Math.PI * 6)); // 一下一下地拽,三下,一下比一下狠
-  const degAt = (c: number) => aim * (0.2 + 0.45 * pull(c)) * sineIO(u(c, 0, 0.15));
-  const long = (c: number) => 1 + k * pull(c);
+  const degAt = (c: number) => aim * (0.14 + 0.36 * pull(c)) * sineIO(u(c, 0, 0.15));
+  // 身子只拉长一点,主要是腿被扯长;只剩最后一只脚时那条腿再被扯长一截
+  const long = (c: number) => 1 + 0.28 * k * pull(c);
+  const legLong = (c: number) => 1 + 1.3 * k * pull(c) + 0.7 * k * quadIn(u(c, 0.84, 0.16));
+  // 离吸口远的脚先脱开:第 n 只在这个进度啪地离地(最后一只 = go)
+  const LET = [0.46, 0.66, 0.84];
+  const order = sgn > 0 ? [0, 1, 2, 3] : [3, 2, 1, 0];
+  const legsAt = (c: number, deg: number, f0: number, all = false) => {
+    const sy = long(c);
+    const sx = 1 / Math.sqrt(sy);
+    const lift = [0, 0, 0, 0];
+    order.forEach((leg, n) => {
+      // 还踩着地的脚:身子歪起来多高,这条腿就再伸长多少,脚底留在地上
+      const reach = ((FOOT - Math.sign(deg) * LEGX[leg] * sx) * Math.tan(Math.abs(deg) * RAD)) / sy;
+      const off = all ? 1 : n < 3 ? expoOut(u(c, LET[n], 0.05)) : 0;
+      // 脱开的脚:一下缩回去半截,在半空蹬
+      const free = LEG * legLong(c) * 0.5 + 2 * Math.sin(f0 * 1.3 + leg * 2);
+      lift[leg] = lerp(-reach, free, off);
+    });
+    return lift;
+  };
+  // 每脱开一只脚,身子朝吸口那边一窜再被剩下的脚拽住
+  const jolt = (c: number) => LET.reduce((n, r) => n + (c >= r ? Math.exp(-28 * (c - r)) * Math.cos(55 * (c - r)) : 0), 0);
   if (f < go) {
     const c = u(f, at, go - at);
-    const deg = degAt(c);
-    const p = pin(deg);
+    const deg = degAt(c) + sgn * 5 * jolt(c);
+    const gone = LET.filter((r) => c >= r).length;
+    const reachArm = 96 + 40 * pull(c) + 10 * Math.sin(f * 1.1);
+    const flail = 40 + 30 * Math.sin(f * 1.4);
     return {
       x: from[0],
       y: from[1],
-      dx: p.dx + sgn * 22 * c * c,
-      dy: p.dy,
       lean: deg,
-      squash: long(c),
-      pose: 'walk',
-      phase: -f * 1.1,
-      aL: 34 + 26 * Math.sin(f * 1.4),
-      aR: 34 + 26 * Math.cos(f * 1.4),
-      look: [-sgn * 3, 3],
-      face: { eyes: c < 0.18 ? 'wide' : 'squeeze', brows: 'worry' },
+      leanFeet: true,
+      squash: long(c) * (1 + 0.04 * jolt(c)),
+      legLen: legLong(c),
+      legLift: legsAt(c, deg, f),
+      pose: 'stand',
+      phase: 0,
+      // 朝吸口那侧的手被吸得举起来,另一只往回划拉
+      ...(sgn > 0 ? { aR: reachArm, aL: flail } : { aL: reachArm, aR: flail }),
+      turn: -sgn * 0.5 * sineIO(u(c, 0.1, 0.2)),
+      look: [-sgn * 2, 3],
+      face: { eyes: c < 0.18 || gone >= 3 ? 'wide' : 'squeeze', brows: gone >= 3 ? 'up' : 'worry' },
     };
   }
   if (f >= go + fly) return { x: to[0], y: to[1], s: 0.1, opacity: 0 };
   const t = (f - go) / fly;
   const e = quadIn(t);
-  const p = pin(degAt(1));
+  const deg = lerp(degAt(1), aim, t);
   return {
     x: lerp(from[0], to[0], e),
     y: lerp(from[1], to[1], e),
-    dx: (p.dx + sgn * 22) * (1 - t),
-    dy: p.dy * (1 - t),
-    lean: lerp(degAt(1), aim, t),
+    lean: deg,
+    leanFeet: true,
     squash: lerp(long(1), long(1) + 0.4, t),
+    legLen: lerp(legLong(1), 1.2, sineIO(t * 2)),
+    legLift: legsAt(1, deg, f, true).map((v) => v * (1 - sineIO(t * 2))),
     s: lerp(1, 0.1, t ** 1.3),
-    pose: 'jump',
+    pose: 'stand',
+    phase: 0,
     aL: 150,
     aR: 150,
     face: { eyes: 'wide', brows: 'up' },
+    lift: Math.max(0, from[1] - lerp(from[1], to[1], e)),
   };
 }
 /** 吸力线:一圈短线不停地往 to 里收(越近越快越短)。ang = 吸口朝哪开(度,0 朝右、90 朝下),spread = 张多宽,r = 多远就开始吸,k = 0 不画 */
@@ -717,24 +778,51 @@ export type DeflateOpt = {
 };
 /** 每一口气漏出来的帧(画气、音效用) */
 export const deflatePuffs = (o: DeflateOpt) => Array.from({ length: o.puffs ?? 4 }, (_, i) => o.at + i * (o.gap ?? 12));
-/** 泄气:先微微一鼓 → 一口一口往外漏,每漏一口矮一截、往一边一歪,眼睛从瞪圆到一条线到闭上 → 摊成又矮又小的一团;until 帧噗地鼓回原样 */
+/** 第 i 口气从哪边漏(+1 = 右边,左右轮着来) */
+export const deflateSide = (i: number): 1 | -1 => (i % 2 ? -1 : 1);
+/** 这一帧瘪了几成(0 原样,1 瘪到底;鼓回来时回到 0) */
+export const deflateLevel = (f: number, o: DeflateOpt) => {
+  const ts = deflatePuffs(o);
+  const level = ts.reduce((n, t) => n + expoOut(u(f, t, 8)) / ts.length, 0);
+  const up = o.until !== undefined ? poses(f, [[o.until, 0], [o.until + 5, 1.14], [o.until + 9, 0.95], [o.until + 14, 1]]) : 0;
+  return { level, up, D: level * (1 - up) };
+};
+/** 瘪到底时整个人缩到几成大(只缩一点,瘪了还认得出是他) */
+const DEFLATE_S = 0.14;
+/**
+ * 第 i 口气的漏气口在哪(本地单位,相对脚底中心:[往右多少, 往上多少];乘 s 加到小克的 x / y 上就是世界坐标)。
+ *   口子在身子侧边、手下面一点,跟着他变矮变小。样张里 <AirPuffs> 就放这儿
+ */
+export const deflateHole = (i: number, o: DeflateOpt): Vec => {
+  const t = deflatePuffs(o)[i];
+  const { D } = deflateLevel(t + 2, o);
+  const flat = o.flat ?? 0.7;
+  const q = 1 - (1 - flat) * D;
+  const sc = 1 - DEFLATE_S * D;
+  return [deflateSide(i) * 44 * sc / Math.sqrt(q), 30 * q * sc];
+};
+/** 泄气:先微微一鼓 → 一口一口从身子侧边往外漏(左右轮着),每漏一口矮一截、被那口气顶得往另一边一窜一歪,手脚软下来,眼睛从瞪圆到一条线到闭上 → 瘪成矮墩墩、腿也软了的一团(还认得出是他);until 帧噗地鼓回原样 */
 export function deflate(f: number, o: DeflateOpt): Act | null {
-  const { at, until, flat = 0.55 } = o;
+  const { at, until, flat = 0.7 } = o;
   const ts = deflatePuffs(o);
   if (f < at - 4 || (until !== undefined && f > until + 20)) return null;
-  const level = ts.reduce((n, t) => n + expoOut(u(f, t, 8)) / ts.length, 0);
-  const up = until !== undefined ? poses(f, [[until, 0], [until + 5, 1.14], [until + 9, 0.95], [until + 14, 1]]) : 0;
-  const D = level * (1 - up);
+  const { level, up, D } = deflateLevel(f, o);
   const pre = f < at ? Math.sin(Math.PI * 0.5 * u(f, at - 4, 4)) : Math.max(0, 1 - (f - at) / 3);
-  const tip = ts.reduce((n, t, i) => n + (i % 2 ? 1 : -1) * 6 * Math.sin(Math.PI * u(f, t, 10)), 0);
+  // 每一口:头 2 帧被顶出去,再晃回来(往漏气口的反方向)
+  const kick = ts.reduce((n, t, i) => n - deflateSide(i) * (f < t ? 0 : Math.exp(-0.28 * (f - t)) * Math.sin(Math.min(Math.PI / 2, (f - t) * 0.8) + Math.max(0, f - t - 2) * 0.5)), 0);
+  const live = 1 - clamp01(up);
   const last = ts[ts.length - 1];
+  const limp = clamp01(D);
   return {
     squash: (1 - (1 - flat) * D) * (1 + 0.05 * pre),
-    s: 1 - 0.5 * D,
-    lean: tip * (1 - 0.7 * level) * (1 - clamp01(up)),
+    s: 1 - DEFLATE_S * D,
+    dx: 14 * kick * live,
+    lean: 8 * kick * live,
+    leanFeet: true,
+    legLen: 1 - 0.4 * limp,
     aL: 12,
     aR: 12,
-    look: [0, 3 * clamp01(D)],
+    look: [0, 3 * limp],
     face: D < 0.04 ? undefined : { eyes: f < at + 7 ? 'wide' : f > last + 5 && up <= 0 ? 'closed' : up > 0 ? 'wide' : 'line', brows: 'worry' },
   };
 }
@@ -743,13 +831,17 @@ export const AirPuffs: React.FC<{ f: number; at: number; x: number; y: number; d
   const t = (f - at) / (12 + 6 * k);
   if (t < 0 || t > 1) return null;
   const e = expoOut(t);
+  // 刚喷出来的头几帧:漏气口上一道直直的气柱,马上散成几团
+  const jet = 1 - u(t, 0, 0.3);
+  const jl = (16 + 46 * k * u(t, 0, 0.12)) * s;
   return (
     <g>
+      {jet > 0 ? <rect x={dir > 0 ? x : x - jl} y={y - 4 * s * k} width={jl} height={8 * s * k} fill={color} opacity={0.9 * jet} /> : null}
       {Array.from({ length: 3 + Math.round(2 * k) }, (_, i) => {
         const sp = 0.5 + rand(i * 6.3 + at);
         const px = x + dir * (14 + 64 * k * sp) * e * s;
         const py = y + (rand(i * 2.9 + at) - 0.5) * 30 * k * e * s - 12 * t * s;
-        const c = (5 + 9 * t) * s * (0.7 + 0.6 * rand(i + at)) * (0.7 + 0.3 * k);
+        const c = (7 + 12 * t) * s * (0.7 + 0.6 * rand(i + at)) * (0.7 + 0.3 * k);
         return <rect key={i} x={px - c / 2} y={py - c / 2} width={c} height={c} fill={color} opacity={(1 - t) * 0.85} />;
       })}
     </g>
@@ -984,7 +1076,7 @@ const stuckPull = (f: number, o: StuckOpt) => {
   const A = 0.3 + (0.7 * (i + 1)) / pulls;
   return A * (i === pulls - 1 ? poses(t, [[0, 0], [0.15, -0.12], [0.6, 1], [1, 1.04]]) : poses(t, [[0, 0], [0.15, -0.12], [0.55, 1], [0.72, 0.95], [1, 0]]));
 };
-/** 脚被粘住:往下一蹲、朝 dir 使劲一拔,脚纹丝不动、身子被拉长;松劲回来低头看脚 → 再拔,一下比一下长 → 最后一下绷到头直抖,啪地弹回去压成扁的,来回晃几下,眼冒金星 */
+/** 脚被粘住:往下一蹲、朝 dir 使劲一拔,四只脚纹丝不动、腿被扯得老长(身子也拉长一点);松劲回来低头看脚 → 再拔,一下比一下长 → 最后一下绷到头直抖,啪地弹回去压成扁的,来回晃几下,眼冒金星 */
 export function stuck(f: number, o: StuckOpt): Act | null {
   const { at, dir = 1, k = 1 } = o;
   const ts = stuckSnap(o);
@@ -995,19 +1087,24 @@ export function stuck(f: number, o: StuckOpt): Act | null {
     const deg = dir * (26 * hard + jit(f, 7) * 3 * (hard > 0.9 ? 1 : 0));
     const lead = 12 + 100 * hard;
     const trail = 12 + 50 * hard;
+    // 身子只拉长一点,主要是粘住的腿被扯长;四只脚都留在胶里(歪起来的那侧腿伸得更长)
+    const sq = 1 + 0.22 * k * hard + 0.6 * Math.min(0, E);
     return {
-      squash: 1 + 0.7 * k * hard + 0.6 * Math.min(0, E),
+      squash: sq,
+      legLen: Math.max(0.4, 1 + 1.5 * k * hard + 2 * Math.min(0, E)),
       lean: deg,
-      ...pin(deg),
+      leanFeet: true,
+      legLift: groundedLegs(deg, sq),
       ...(dir > 0 ? { aR: lead, aL: trail } : { aL: lead, aR: trail }),
       look: hard > 0.25 ? [dir * 3, -2] : [0, 5],
       face: hard > 0.25 ? { eyes: 'squeeze', brows: 'firm' } : { eyes: 'dot', brows: 'worry' },
     };
   }
   const w = f - ts;
-  const top = 0.7 * k * (0.3 + 0.7) * 1.04;
+  const back = 1.04 * k * Math.exp(-0.35 * w) * Math.cos(0.95 * w);
   const deg = dir * 27 * Math.exp(-0.3 * w) * Math.cos(0.8 * w);
-  return { squash: 1 + top * Math.exp(-0.35 * w) * Math.cos(0.95 * w), lean: deg, ...pin(deg), aL: 12 + 40 * Math.exp(-0.3 * w), aR: 12 + 40 * Math.exp(-0.3 * w), face: { eyes: w < 10 ? 'x' : w < 30 ? 'spiral' : undefined } };
+  const sq = 1 + 0.22 * back - 0.2 * Math.exp(-0.3 * w) * Math.sin(Math.min(Math.PI, 0.9 * w));
+  return { squash: sq, legLen: Math.max(0.35, 1 + 1.5 * back), lean: deg, leanFeet: true, legLift: groundedLegs(deg, sq), aL: 12 + 40 * Math.exp(-0.3 * w), aR: 12 + 40 * Math.exp(-0.3 * w), face: { eyes: w < 10 ? 'x' : w < 30 ? 'spiral' : undefined } };
 }
 /** 一滩胶:x / y = 小克脚底;画在小克上面,盖住脚 */
 export const Goo: React.FC<{ x: number; y: number; s?: number; color?: string }> = ({ x, y, s = 1, color = '#8bd450' }) => (
