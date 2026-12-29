@@ -80,7 +80,7 @@ const p = keAct(f, { x: 960, y: 700, s: 2 },
 
 ## 版权
 
-- **代码**(本仓库的全部 `.ts` / `.tsx` / 脚本):[MIT](LICENSE),随便用、随便改、可以商用,保留版权声明就行。
+- **代码**(本仓库的全部 `.ts` / `.tsx` / 脚本):[PolyForm Noncommercial 1.0.0](LICENSE)：个人、学习等非商业用途可免费使用、修改、分发；商用需先取得作者同意。分发时附上许可全文或其网址，并保留 LICENSE 开头的 Required Notice。
 - **小克的像素图不在本仓库里。** 它来自桌宠项目 [rullerzhou-afk/clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk),该项目写明:图的权利保留;Clawd 角色归 Anthropic,像素图是粉丝创作,不得商用;未经许可不得复制、分发。所以这里只给一个取图脚本,图请从原仓库拿,怎么用以原仓库的许可为准。详见 [NOTICE.md](NOTICE.md) 和 [public/clawd/来源.md](public/clawd/来源.md)。
 
 ## 我是谁

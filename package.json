@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "小克动作库:用代码摆动作的像素小克(Remotion)",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "dev": "remotion studio",
     "art": "bash scripts/get-art.sh",
